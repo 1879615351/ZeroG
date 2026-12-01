@@ -1,4 +1,4 @@
-name: Build & Release (x64 Linux / Windows / macOS)
+name: Build & Release (Linux x64 / Windows x64 / macOS x64 & arm64)
 
 on:
   push:
@@ -32,11 +32,17 @@ jobs:
             target: x86_64-pc-windows-msvc
             platform_tag: x64-windows
 
-          # 3. x64-mac: Cross-compiled Intel x86_64 .dmg + .app archive (runs natively on Intel & via Rosetta 2 on Apple Silicon)
+          # 3. x64-mac: Cross-compiled Intel x86_64 .dmg + .app archive
           - artifact_group: zerog-x64-mac
             os: macos-latest
             target: x86_64-apple-darwin
             platform_tag: x64-mac
+
+          # 4. arm64-mac: Native Apple Silicon aarch64 .dmg + .app archive (M1 / M2 / M3 / M4)
+          - artifact_group: zerog-arm64-mac
+            os: macos-latest
+            target: aarch64-apple-darwin
+            platform_tag: arm64-mac
 
     name: Build (${{ matrix.platform_tag }})
     runs-on: ${{ matrix.os }}
@@ -96,8 +102,8 @@ jobs:
         if: matrix.platform_tag == 'x64-windows'
         run: npx tauri build --target ${{ matrix.target }}
 
-      - name: Build Tauri application (x64-mac)
-        if: matrix.platform_tag == 'x64-mac'
+      - name: Build Tauri application (${{ matrix.platform_tag }})
+        if: matrix.platform_tag == 'x64-mac' || matrix.platform_tag == 'arm64-mac'
         run: npx tauri build --target ${{ matrix.target }}
 
       - name: Collect x64-linux artifacts & standalone binary
@@ -153,19 +159,19 @@ jobs:
           Pop-Location
           Get-ChildItem release-dist
 
-      - name: Collect x64-mac DMG installer & App bundle
-        if: matrix.platform_tag == 'x64-mac'
+      - name: Collect ${{ matrix.platform_tag }} DMG installer & App bundle
+        if: matrix.platform_tag == 'x64-mac' || matrix.platform_tag == 'arm64-mac'
         shell: bash
         run: |
           mkdir -p release-dist
           BUNDLE_DIR="src-tauri/target/${{ matrix.target }}/release/bundle"
 
-          find "$BUNDLE_DIR/dmg" -maxdepth 1 -name "*.dmg" -exec cp {} release-dist/ZeroG-x64-mac.dmg \; || true
+          find "$BUNDLE_DIR/dmg" -maxdepth 1 -name "*.dmg" -exec cp {} "release-dist/ZeroG-${{ matrix.platform_tag }}.dmg" \; || true
           if [ -d "$BUNDLE_DIR/macos/ZeroG.app" ]; then
-            tar -czf release-dist/ZeroG-x64-mac.app.tar.gz -C "$BUNDLE_DIR/macos" ZeroG.app
+            tar -czf "release-dist/ZeroG-${{ matrix.platform_tag }}.app.tar.gz" -C "$BUNDLE_DIR/macos" ZeroG.app
           fi
 
-          (cd release-dist && shasum -a 256 ZeroG* > SHA256SUMS-x64-mac.txt)
+          (cd release-dist && shasum -a 256 ZeroG* > "SHA256SUMS-${{ matrix.platform_tag }}.txt")
           ls -lh release-dist/
 
       - name: Upload workflow build artifacts (${{ matrix.platform_tag }})

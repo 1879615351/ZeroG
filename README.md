@@ -10,6 +10,7 @@
 [![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)](https://www.rust-lang.org/)
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%20%7C%20macOS%20(x64)-success)](#下载与安装)
+[![macOS (arm64)](https://img.shields.io/badge/macOS%20(arm64)-Apple%20Silicon-000000?logo=apple&logoColor=white)](#下载与安装)
 
 </div>
 
@@ -120,7 +121,8 @@ ZeroG/
 | **Linux (`x64-linux`)** | `ZeroG-x64-linux.AppImage` | **推荐**：单文件自包含可执行程序（`chmod +x` 后直接运行，免安装） |
 | **Linux (`x64-linux`)** | `ZeroG-x64-linux-standalone-bin.tar.gz` / `.deb` / `.rpm` | 静态链接 `libsqlite3` + `libgit2` + `libgcc` 的独立二进制包及发行版安装包 |
 | **Windows (`x64-windows`)** | `ZeroG-x64-windows-portable.zip` / `-setup.exe` / `.msi` | 免安装便携版单文件 `.exe`、NSIS 安装程序与 MSI 安装包 |
-| **macOS (`x64-mac`)** | `ZeroG-x64-mac.dmg` / `.app.tar.gz` | macOS 磁盘映像与应用包（Intel 原生运行，Apple Silicon 可通过 Rosetta 2 运行） |
+| **macOS (`arm64-mac`)** | `ZeroG-arm64-mac.dmg` / `.app.tar.gz` | Apple Silicon（M1 / M2 / M3 / M4）原生磁盘映像与应用包 |
+| **macOS (`x64-mac`)** | `ZeroG-x64-mac.dmg` / `.app.tar.gz` | Intel Mac 原生磁盘映像与应用包 |
 
 > **关于 Linux 静态链接说明**：ZeroG 在编译期已将 SQLite（`rusqlite/bundled`）、`libgit2`/`zlib` 及 `libgcc`（`-static-libgcc`）静态编译进二进制文件，并在 `ubuntu-22.04`（glibc 2.35）基线构建；由于 Tauri 依赖的 WebKit2GTK / GTK3 图形栈不支持纯 `musl` 静态链接，Release 同时提供将用户态依赖打包合一的 **`AppImage` 单文件自包含可执行程序**。
 
@@ -179,7 +181,7 @@ npm run tauri build
 
 仓库内置两条开箱即用的 GitHub Actions 工作流：
 - **[`.github/workflows/ci.yml`](./.github/workflows/ci.yml)**：每次推送至 `main`/`master` 或提交 PR 时，自动执行 TypeScript 类型检查、Vite 生产打包、Vitest 测试及 Rust 单元与集成测试。
-- **[`.github/workflows/release.yml`](./.github/workflows/release.yml)**：推送 `v*` 版本标签（或手动触发 `workflow_dispatch`）时，并行构建 **`x64-linux`**、**`x64-windows`**、**`x64-mac`** 可执行文件与安装包，生成 `SHA256SUMS.txt` 校验文件并自动发布至 GitHub Releases：
+- **[`.github/workflows/release.yml`](./.github/workflows/release.yml)**：推送 `v*` 版本标签（或手动触发 `workflow_dispatch`）时，并行构建 **`x64-linux`**、**`x64-windows`**、**`x64-mac`**、**`arm64-mac`** 可执行文件与安装包，生成 `SHA256SUMS.txt` 校验文件并自动发布至 GitHub Releases：
   ```bash
   git tag v0.1.0
   git push origin v0.1.0
