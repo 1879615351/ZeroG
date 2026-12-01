@@ -1,0 +1,69 @@
+@import "tailwindcss";
+@import "@xterm/xterm/css/xterm.css";
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --bg-canvas: #ffffff;
+    --bg-sidebar: #f7f7f8;
+    --bg-elevated: #f1f1f4;
+    --bg-popover: #ffffff;
+    --bg-hover: rgba(0, 0, 0, 0.045);
+    --border-subtle: #e4e4e7;
+    --border-popover: rgba(0, 0, 0, 0.08);
+    --text-primary: #18181b;
+    --text-secondary: #52525b;
+    --text-muted: #71717a;
+  }
+
+  .dark {
+    color-scheme: dark;
+    --bg-canvas: #0c0c0e;
+    --bg-sidebar: #121215;
+    --bg-elevated: #18181c;
+    --bg-popover: #1e1e24;
+    --bg-hover: rgba(255, 255, 255, 0.05);
+    --border-subtle: #242429;
+    --border-popover: rgba(255, 255, 255, 0.1);
+    --text-primary: #f4f4f5;
+    --text-secondary: #a1a1aa;
+    --text-muted: #71717a;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(113, 113, 122, 0.35) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: rgba(113, 113, 122, 0.35);
+    border-radius: 9999px;
+  }
+}
+
+.font-mono-code {
+  font-family: "JetBrains Mono", "SF Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes codex-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-codex-popover {
+  animation: codex-popover-in 0.13s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
