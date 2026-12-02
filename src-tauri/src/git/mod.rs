@@ -90,20 +90,17 @@ pub fn capture_head_or_tree_snapshot(cwd: &Path) -> Result<String> {
 }
 
 pub fn detect_default_branch(cwd: &Path) -> Option<String> {
-    if let Ok(repo) = git2::Repository::discover(cwd) {
-        if let Ok(head) = repo.head() {
-            if let Some(shorthand) = head.shorthand() {
-                return Some(shorthand.to_string());
-            }
-        }
-    }
-    run_git_ok(cwd, &[" symbolic-ref", "--short", "HEAD"])
+    run_git_ok(cwd, &["symbolic-ref", "--short", "HEAD"])
         .ok()
         .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 pub fn get_repo_status(cwd: &Path) -> Result<GitRepoStatus> {
-    let Ok(repo) = git2::Repository::discover(cwd) else {
+    let is_inside = run_git_ok(cwd, &["rev-parse", "--is-inside-work-tree"])
+        .map(|s| s.trim() == "true")
+        .unwrap_or(false);
+    if !is_inside {
         return Ok(GitRepoStatus {
             is_git_repo: false,
             current_branch: "non-git".to_string(),
@@ -115,25 +112,27 @@ pub fn get_repo_status(cwd: &Path) -> Result<GitRepoStatus> {
             ahead: 0,
             behind: 0,
         });
-    };
+    }
 
-    let current_branch = repo
-        .head()
+    let current_branch = run_git_ok(cwd, &["symbolic-ref", "--short", "HEAD"])
         .ok()
-        .and_then(|h| h.shorthand().map(|s| s.to_string()))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "HEAD".to_string());
 
-    let head_short = repo
-        .head()
+    let head_short = run_git_ok(cwd, &["rev-parse", "--short=7", "HEAD"])
         .ok()
-        .and_then(|h| h.target())
-        .map(|oid| oid.to_string().chars().take(7).collect());
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 
     let mut branches = Vec::new();
-    if let Ok(iter) = repo.branches(Some(git2::BranchType::Local)) {
-        for b in iter.flatten() {
-            if let Ok(Some(name)) = b.0.name() {
-                branches.push(name.to_string());
+    if let Ok(branch_out) =
+        run_git_ok(cwd, &["for-each-ref", "--format=%(refname:short)", "refs/heads/"])
+    {
+        for line in branch_out.lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                branches.push(trimmed.to_string());
             }
         }
     }
