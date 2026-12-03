@@ -18,35 +18,47 @@
 
 ## 简介 (Overview)
 
-**ZeroG** 是一款使用 **Rust + Tauri v2 + React 19 + TypeScript + Tailwind CSS v4** 构建的高性能跨平台原生桌面客户端。它将终端中的 **Google Antigravity CLI (`agy`)** 升级为对标 **OpenAI Codex Desktop** 的现代化多项目并行研发工作台：支持多项目会话编排、受管 Git Worktree 零冲突隔离、实时流式思考与子智能体监控、代码 Diff 行级批注审查、文件引用一键右侧联动检视、多标签集成终端以及本地定时自动化收件箱（Triage Inbox）。
+**ZeroG** 是一款使用 **Rust + Tauri v2 + React 19 + TypeScript + Tailwind CSS v4** 构建的高性能跨平台原生桌面客户端。它将终端中的 **Google Antigravity CLI (`agy`)** 升级为对标 **OpenAI Codex Desktop** 的现代化多项目并行研发工作台：默认采用高对比清爽**浅色主题**（支持深/浅色一键切换），左右侧边栏支持**自由拖拽调宽与一键收起**，内置**启动自动检测/一键安装升级 `agy` CLI**、**SSH 远程主机记忆与远端一键部署 `agy`**、**会话无损实时插话与旁白快问**、**子智能体自动并行派发**、**Agent 自动提炼全局长期记忆**、**代码 Diff 行级批注审查**以及**多标签集成终端**。
+
+---
+
+## 界面预览 (Screenshots)
+
+### 主工作台 · 默认浅色主题（Markdown 渲染、实时插话、子智能体与右侧 Diff 审查）
+![ZeroG 主工作台（浅色主题）](./docs/screenshots/workbench-light.png)
+
+### SSH 远程主机记忆与远端一键安装 `agy` · 子智能体并行派发 · Agent 全局记忆总结（深色主题）
+![ZeroG SSH 远程连接与子智能体协同（深色主题）](./docs/screenshots/ssh-memory-dark.png)
 
 ---
 
 ## 核心特性 (Key Features)
 
-### 1. Codex 风格并行会话工作台
-- **Project → Thread 树形管理**：支持多仓库导入、会话置顶、归档、独立多窗口弹出（Pop-out Window）及运行/等待授权/未读状态实时指示。
-- **Codex 级 Composer 控制栏**：胶囊式悬浮选择器，支持按家族去重的**模型选择**、带四格渐进推理信号条的**思考强度选择（Low ~ Max）**、语义化**执行模式选择（Auto / Accept Edits / Plan）**、**OS 安全沙盒开关（`--sandbox`）**，以及运行中实时纠偏（`Steer`）与排队（`Queue`）切换。
-- **全局全文检索与命令面板（`Cmd/Ctrl + K`）**：内置 SQLite WAL + **FTS5** 全文检索引擎，毫秒级检索历史对话与快捷操作。
+### 1. Codex 风格可定制并行工作台
+- **默认浅色 / 深色双主题 + 可调可折叠三栏布局**：左右侧边栏与仓库目录树均支持鼠标拖拽无级调节宽度（双击恢复默认并自动记忆）与一键收起/展开（`Cmd/Ctrl + B`、`Cmd/Ctrl + Shift + D`）。
+- **Project → Thread 树形管理与草稿自动持久化**：支持多仓库导入、会话置顶、归档、独立窗口弹出（Pop-out），且每个线程的输入框草稿与 `@` 附件自动持久化，切换页面或会话绝不丢失未发送内容。
+- **Codex 级视口自适应悬浮控制栏**：支持按模型家族去重的**模型选择**、四格渐进推理信号条**思考强度选择（Low ~ Max）**、**执行模式选择（Auto / Accept Edits / Plan）**、**OS 沙盒开关**与**自动子智能体开关**。
+- **运行中实时插话（Live Interject）**：
+  - **⚡ 立即插话**：在 Agent 执行途中随时补充或纠偏，自动保留当前已完成进度检查点并复用同一 `session_id` 上下文无缝继续执行；
+  - **💬 旁白快问（`Alt + Enter`）**：并行发起只读快问并在输入框上方展示 Markdown 解答，**绝不打断**正在运行的主任务；
+  - **排队（Queue）**：将后续指令加入 FIFO 队列顺序执行。
 
-### 2. 原生双驱动 `agy` 协议栈与账号管理
-- **`AcpDriver`（主力双向交互驱动）**：基于官方 `agy acp --stdio`（JSON-RPC 2.0 over NDJSON）实现流式思考（Reasoning）、动态执行计划（Plan Checklist）、工具调用聚合与交互式高危权限审批门控（`session/request_permission`）。
-- **`StreamJsonDriver`（远程与自动化驱动）**：基于 `agy -p ... --output-format stream-json` 支持 `--remote-agent` 与后台无人值守任务。
-- **官方 Google 账号登录与切换**：完全基于 `agy` 官方 ACP `authenticate` / `logout` 与 `agy acp --login` 接口，支持 Google 个人账号（`oauth-personal`）与企业 Workspace（`oauth-business`）一键登录、登出与常用账号快捷切换，**零原始令牌读取与存储**。
-- **实时模型配额监控（Quota）**：同步解析 `/usage` 与 `/credits`，在侧边栏与弹窗直观展示 5 小时窗口与周度剩余额度及重置倒计时。
-- **子智能体（Subagents）可视化**：自动追踪 `invoke_subagent` / `swarm` 子会话状态并支持实时查看子智能体 `transcript.jsonl` 轨迹。
+### 2. 原生双驱动 `agy` 协议栈、自动更新引导与 SSH 远程开发
+- **启动自动检测与一键安装/升级 `agy` CLI**：打开软件时自动校验本机 `agy` 环境与官方最新版本号，未安装或发现新版时提供一键自动下载安装与 `agy update` 升级向导。
+- **SSH 远程连接与持久化主机记忆**：自动记忆常用远程开发机的 IP、端口、用户名、本地私钥路径与默认工作目录；支持连通性探测、**在目标开发机上一键自动安装/升级 `agy` CLI 与远端登录授权**、一键打开交互式 SSH 终端及远程 Agent 编码会话。
+- **子智能体（Subagents）自动并行派发与追踪**：默认开启子智能体自动协同策略，复杂检索与多模块开发时自动通过 `invoke_subagent` 并发调度 `research` / `self` 子智能体，并在右侧面板实时展示状态与 `transcript.jsonl` 轨迹。
+- **官方 Google 账号管理与实时配额（Quota）**：完全基于 `agy acp` 官方认证接口支持个人/企业账号一键登录切换（零原始令牌读写），并在侧边栏实时显示 5h 与周度剩余额度。
 
-### 3. 代码审查、文件引用联动与 Git Worktree 隔离
-- **对话内文件引用一键右侧检视**：点击 Agent 回复中的 `file://` 链接（支持 `#L10-L25` 行区间自动滚动高亮）、行内反引号代码路径（如 `` `src/app/App.tsx` ``、`` `mod.rs:120` ``）或工具卡片，直接在右侧面板查看**源码内容**、**当前未提交 Diff** 与 **单文件 Git 历史提交记录（`git log --follow`）**。
-- **4 态 Diff 审查器 + 内联快编（Quick Edit）**：支持 `Unstaged`、`Staged`、`vs Base`、`Last Turn` 对比，Unified / Split 双视图切换，行级 Review 批注汇总发回 Agent，以及内嵌 **CodeMirror 6** 原地编辑保存并一键 Commit / Push / 创建 GitHub PR。
-- **受管 Git Worktree 与双向无损 Handoff**：支持一键在隔离 Worktree 分支并行执行任务（自动同步 `.worktreeinclude` 环境文件），并支持 `Local ↔ Worktree` 三方补丁无损迁移。
-- **独立仓库文件浏览器（`Cmd/Ctrl + E`）**：目录树浏览、Git 变更标记、Markdown 渲染预览与源码编辑。
+### 3. 富文本 Markdown 渲染、文件引用联动与 Git Worktree 隔离
+- **全场景富文本 Markdown 默认渲染**：Agent 回复、思考过程、仓库 `.md` 文件浏览、引用文件检视与 `SKILL.md` 均默认渲染标准 GFM 排版（标题、列表、表格、引用块及带复制按钮的代码围栏），支持随时切换源码编辑。
+- **对话内文件引用一键右侧检视**：点击 Agent 回复中的 `file://` 链接（支持 `#L10-L25` 自动滚动高亮）、行内反引号代码路径或工具卡片，直接在右侧查看**文件内容**、**未提交 Diff** 与 **Git 历史提交记录（`git log --follow`）**。
+- **4 态 Diff 审查器 + CodeMirror 内联快编 + Worktree Handoff**：支持 `Unstaged` / `Staged` / `vs Base` / `Last Turn` 审查、行级批注发回 Agent、原地编辑保存、一键 Commit / Push / PR，以及受管 Git Worktree 零冲突并行与双向无损迁移。
 
-### 4. 三层记忆中心、扩展生态与集成终端
-- **三层记忆体系（Memory Center）**：统一管理全局长期记忆（`~/.gemini/config/GEMINI.md`）、项目仓库共享记忆（`AGENTS.md` / `GEMINI.md`）与不污染 Git 的本地项目私有记忆。
-- **Skills, Rules & MCP 扩展中心**：可视化管理工作区/全局 `SKILL.md`、监控规则文件字节上限（24 KB/文件、20,000 Token 总预算）、开关 Plugins 与配置 MCP Server。
-- **跨平台多标签终端（`portable-pty` + `xterm.js`）**：自动绑定当前线程/Worktree 工作目录，支持框选终端报错一键发送至输入框（**Ask Agent to Fix**）。
-- **Automations & Triage 收件箱**：内置本地 Cron 定时调度器，后台隔离运行巡检任务并将结果与 Diff 统计投递至收件箱。
+### 4. Agent 智能全局记忆总结、扩展生态与集成终端
+- **Agent 自动提炼全局长期记忆（Memory Center）**：支持一键让 Agent 从当前会话或近期跨项目对话中自动提炼语言偏好、编码规范与验证底线，去重合并写入 `~/.gemini/config/GEMINI.md`（亦支持开启每轮对话后自动增量总结），同时管理项目共享记忆（`AGENTS.md`）与本地私有记忆。
+- **Skills, Rules & MCP 扩展中心**：可视化管理 `SKILL.md`、监控规则文件字节上限（24 KB/文件、20,000 Token 总预算）、开关 Plugins 与配置 MCP Server。
+- **跨平台多标签终端（`portable-pty` + `xterm.js`）**：支持本地 Shell 与远程 SSH 伪终端标签页，支持框选报错一键 **Ask Agent to Fix**。
+- **Automations & Triage 收件箱**：内置本地 Cron 定时调度器，后台隔离运行巡检任务并将 Markdown 报告与 Diff 投递至收件箱。
 
 ---
 
@@ -183,8 +195,8 @@ npm run tauri build
 - **[`.github/workflows/ci.yml`](./.github/workflows/ci.yml)**：每次推送至 `main`/`master` 或提交 PR 时，自动执行 TypeScript 类型检查、Vite 生产打包、Vitest 测试及 Rust 单元与集成测试。
 - **[`.github/workflows/release.yml`](./.github/workflows/release.yml)**：推送 `v*` 版本标签（或手动触发 `workflow_dispatch`）时，并行构建 **`x64-linux`**、**`x64-windows`**、**`x64-mac`**、**`arm64-mac`** 可执行文件与安装包，生成 `SHA256SUMS.txt` 校验文件并自动发布至 GitHub Releases：
   ```bash
-  git tag v0.1.0
-  git push origin v0.1.0
+  git tag v0.2.0
+  git push origin v0.2.0
   ```
 
 ---

@@ -21,8 +21,11 @@ export const SubagentsInspector: React.FC = () => {
     activeThreadId,
     catalog,
     subagentsByThread,
+    autoSubagentsEnabled,
+    setAutoSubagentsEnabled,
     refreshThreadSubagents,
     injectIntoComposer,
+    sendPrompt,
     showToast,
   } = useAppStore();
 
@@ -59,6 +62,33 @@ export const SubagentsInspector: React.FC = () => {
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-y-auto p-3 space-y-4 select-text">
+      {/* Section 0: Auto Subagent Parallel Dispatch Policy Toggle */}
+      <div className="p-3 rounded-xl border border-purple-500/25 bg-purple-500/8 flex items-center justify-between gap-3">
+        <div className="space-y-0.5 min-w-0">
+          <div className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+            <Bot className="w-3.5 h-3.5 text-purple-500 shrink-0" />
+            <span>子智能体自动并行派发</span>
+          </div>
+          <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
+            开启后，遇到多目录调研、跨模块重构或并行验证任务时，主智能体会主动通过 `invoke_subagent` 派发子智能体并发执行。
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setAutoSubagentsEnabled(!autoSubagentsEnabled)}
+          className={cn(
+            "w-9 h-5 rounded-full p-0.5 transition-colors flex items-center shrink-0 cursor-pointer",
+            autoSubagentsEnabled
+              ? "bg-purple-600 justify-end"
+              : "bg-zinc-300 dark:bg-zinc-700 justify-start"
+          )}
+          title="切换子智能体自动派发策略"
+        >
+          <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
+        </button>
+      </div>
+
       {/* Section 1: Active & Spawned Subagents in Current Thread */}
       <div className="space-y-2">
         <div className="flex items-center justify-between px-1">
@@ -144,7 +174,7 @@ export const SubagentsInspector: React.FC = () => {
                           <div className="text-[10px] font-semibold uppercase text-zinc-400 mb-1">
                             委派任务指令 (Prompt Brief)
                           </div>
-                          <pre className="p-2 rounded-lg bg-zinc-950 text-zinc-200 font-mono-code text-[11px] whitespace-pre-wrap max-h-36 overflow-y-auto">
+                          <pre className="p-2 rounded-lg bg-[var(--bg-code-block)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono-code text-[11px] whitespace-pre-wrap max-h-36 overflow-y-auto">
                             {sub.prompt}
                           </pre>
                         </div>
@@ -155,7 +185,7 @@ export const SubagentsInspector: React.FC = () => {
                           <div className="text-[10px] font-semibold uppercase text-zinc-400 mb-1">
                             子智能体返回结果 (Subagent Output)
                           </div>
-                          <pre className="p-2 rounded-lg bg-zinc-950 text-zinc-200 font-mono-code text-[11px] whitespace-pre-wrap max-h-48 overflow-y-auto">
+                          <pre className="p-2 rounded-lg bg-[var(--bg-code-block)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono-code text-[11px] whitespace-pre-wrap max-h-48 overflow-y-auto">
                             {sub.output_summary}
                           </pre>
                         </div>
@@ -230,14 +260,30 @@ export const SubagentsInspector: React.FC = () => {
                 </p>
               </div>
 
-              <button
-                onClick={() => handleDispatchSubagent(ag.id, ag.label)}
-                title="在 Composer 中填入派发给该子智能体的任务指令"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-purple-600/15 text-purple-600 dark:text-purple-400 hover:bg-purple-600/25 shrink-0"
-              >
-                <Send className="w-3 h-3" />
-                派发
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                {ag.id === "research" && (
+                  <button
+                    onClick={() =>
+                      sendPrompt(
+                        "请立即调用 `research` 子智能体对当前项目架构、核心模块职责与关键依赖链路进行并行梳理，并输出结构化架构摘要。",
+                        []
+                      )
+                    }
+                    title="立即在当前线程启动 Research 子智能体梳理仓库"
+                    className="px-2 py-1 rounded-lg text-[11px] font-medium bg-blue-500/12 text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 cursor-pointer"
+                  >
+                    一键调研
+                  </button>
+                )}
+                <button
+                  onClick={() => handleDispatchSubagent(ag.id, ag.label)}
+                  title="在 Composer 中填入派发给该子智能体的任务指令"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-purple-600/15 text-purple-600 dark:text-purple-400 hover:bg-purple-600/25 cursor-pointer"
+                >
+                  <Send className="w-3 h-3" />
+                  派发
+                </button>
+              </div>
             </div>
           ))}
         </div>

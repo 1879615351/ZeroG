@@ -6,6 +6,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import {
   Eraser,
   Plus,
+  Server,
   Sparkles,
   Terminal as TerminalIcon,
   X,
@@ -25,10 +26,17 @@ interface TermTab {
 
 export const TerminalDrawer: React.FC = () => {
   const {
+    projects,
     threads,
     activeThreadId,
     terminalBootCommand,
+    pendingSshPtyRequest,
     consumeTerminalBootCommand,
+    consumePendingSshPtyRequest,
+    setSshModalOpen,
+    refreshSshHosts,
+    refreshEnvironment,
+    checkAgyUpdate,
     refreshAuthStatus,
     onAccountChanged,
     toggleTerminal,
@@ -37,18 +45,99 @@ export const TerminalDrawer: React.FC = () => {
   } = useAppStore();
 
   const activeThread = threads.find((t) => t.id === activeThreadId) || null;
+  const activeProject =
+    projects.find((p) => p.id === activeThread?.project_id) || null;
   const cwd = activeThread?.cwd || "";
 
   const [tabs, setTabs] = useState<TermTab[]>([]);
   const [activePtyId, setActivePtyId] = useState<string | null>(null);
   const containerRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const loginPtyIds = useRef<Set<string>>(new Set());
+  const setupPtyIds = useRef<Set<string>>(new Set());
+
+  const createSshTerminalTab = async (
+    sshHostId: string,
+    initialCommand?: string | null
+  ) => {
+    const term = new Terminal({
+      cursorBlink: true,
+      fontSize: 12.5,
+      fontFamily:
+        '"JetBrains Mono", "SF Mono", "Cascadia Code", ui-monospace, monospace',
+      theme: {
+        background: "#09090b",
+        foreground: "#e4e4e7",
+        cursor: "#06b6d4",
+        selectionBackground: "rgba(6, 182, 212, 0.35)",
+      },
+      scrollback: 5000,
+    });
+
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.loadAddon(new WebLinksAddon());
+
+    try {
+      let tabRef: TermTab | null = null;
+      const info = await api.ptySpawnSsh(
+        sshHostId,
+        88,
+        22,
+        (chunk) => {
+          term.write(chunk);
+          if (tabRef) {
+            tabRef.recentBuffer = (tabRef.recentBuffer + chunk).slice(-8000);
+          }
+        },
+        activeThread?.id,
+        initialCommand
+      );
+
+      term.onData((data) => {
+        api.ptyWrite(info.pty_id, data);
+      });
+
+      const newTab: TermTab = {
+        ptyId: info.pty_id,
+        title: info.title,
+        cwd: info.cwd,
+        term,
+        fit,
+        recentBuffer: "",
+      };
+      tabRef = newTab;
+
+      setTabs((prev) => [...prev, newTab]);
+      setActivePtyId(info.pty_id);
+      refreshSshHosts();
+    } catch (e) {
+      term.dispose();
+      showToast(`启动 SSH 远程终端失败: ${String(e)}`, "error");
+    }
+  };
 
   const createNewTerminalTab = async (initialCommand?: string | null) => {
+    const isSshActive =
+      !initialCommand &&
+      (activeThread?.env_type === "ssh" ||
+        activeProject?.root_path.startsWith("ssh://") ||
+        cwd.startsWith("ssh://"));
+    if (isSshActive) {
+      const sshHostId =
+        (activeProject?.settings_json?.sshHostId as string | undefined) ||
+        (cwd.startsWith("ssh://")
+          ? cwd.slice("ssh://".length).split("/")[0]
+          : null);
+      if (sshHostId) {
+        await createSshTerminalTab(sshHostId);
+        return;
+      }
+    }
+
     const effectiveCwd = cwd || ".";
     const effectiveThreadId = activeThread?.id || "global";
     if (!initialCommand && !activeThread && !cwd) {
-      showToast("请先选择一个活跃项目线程再开启集成终端", "info");
+      showToast("请先选择一个活跃项目线程，或点击右侧 SSH 连接远程服务器", "info");
       return;
     }
 
@@ -72,7 +161,12 @@ export const TerminalDrawer: React.FC = () => {
 
     try {
       let tabRef: TermTab | null = null;
-      const isLoginCmd = !!initialCommand && initialCommand.includes("--login");
+      const isAgySetupCmd =
+        !!initialCommand && initialCommand.startsWith("__ZEROG_AGY_SETUP__:");
+      const cleanCommand = isAgySetupCmd
+        ? initialCommand!.slice("__ZEROG_AGY_SETUP__:".length)
+        : initialCommand;
+      const isLoginCmd = !!cleanCommand && cleanCommand.includes("--login");
       const info = await api.ptySpawn(
         effectiveThreadId,
         effectiveCwd,
@@ -92,7 +186,11 @@ export const TerminalDrawer: React.FC = () => {
 
       const newTab: TermTab = {
         ptyId: info.pty_id,
-        title: isLoginCmd ? "Google 登录" : info.title,
+        title: isAgySetupCmd
+          ? "agy 安装/升级"
+          : isLoginCmd
+          ? "Google 登录"
+          : info.title,
         cwd: info.cwd,
         term,
         fit,
@@ -103,15 +201,20 @@ export const TerminalDrawer: React.FC = () => {
       if (isLoginCmd) {
         loginPtyIds.current.add(info.pty_id);
       }
+      if (isAgySetupCmd) {
+        setupPtyIds.current.add(info.pty_id);
+      }
 
       setTabs((prev) => [...prev, newTab]);
       setActivePtyId(info.pty_id);
 
-      if (initialCommand) {
+      if (cleanCommand) {
         setTimeout(() => {
           api.ptyWrite(
             info.pty_id,
-            isLoginCmd ? `${initialCommand}; exit\n` : `${initialCommand}\n`
+            isLoginCmd || isAgySetupCmd
+              ? `${cleanCommand}; exit\n`
+              : `${cleanCommand}\n`
           );
         }, 160);
       }
@@ -121,8 +224,13 @@ export const TerminalDrawer: React.FC = () => {
     }
   };
 
-  // Handle queued boot command (e.g. `agy acp --login`) or auto-create first tab
+  // Handle queued SSH PTY request, boot command (e.g. `agy acp --login` or `agy` setup), or auto-create first tab
   useEffect(() => {
+    const pendingSsh = consumePendingSshPtyRequest();
+    if (pendingSsh) {
+      createSshTerminalTab(pendingSsh.hostId, pendingSsh.initialCommand);
+      return;
+    }
     const boot = consumeTerminalBootCommand();
     if (boot) {
       createNewTerminalTab(boot);
@@ -131,9 +239,9 @@ export const TerminalDrawer: React.FC = () => {
     if (tabs.length === 0 && activeThread && cwd) {
       createNewTerminalTab();
     }
-  }, [activeThread?.id, terminalBootCommand]);
+  }, [activeThread?.id, terminalBootCommand, pendingSshPtyRequest]);
 
-  // Listen for `pty:exited` so terminal Google login refreshes auth state automatically
+  // Listen for `pty:exited` so terminal Google login or agy CLI setup refreshes environment automatically
   useEffect(() => {
     if (!(typeof window !== "undefined" && "__TAURI_INTERNALS__" in window)) {
       return;
@@ -143,6 +251,16 @@ export const TerminalDrawer: React.FC = () => {
       if (exitedId && loginPtyIds.current.has(exitedId)) {
         loginPtyIds.current.delete(exitedId);
         refreshAuthStatus().then(() => onAccountChanged());
+      }
+      if (exitedId && setupPtyIds.current.has(exitedId)) {
+        setupPtyIds.current.delete(exitedId);
+        Promise.allSettled([
+          refreshEnvironment(),
+          checkAgyUpdate(false),
+          refreshAuthStatus(),
+        ]).then(() => {
+          showToast("已完成 `agy` CLI 环境安装/更新同步", "success");
+        });
       }
     });
     return () => {
@@ -257,9 +375,17 @@ export const TerminalDrawer: React.FC = () => {
           <button
             onClick={() => createNewTerminalTab()}
             title="新建终端标签页"
-            className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100"
+            className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            onClick={() => setSshModalOpen(true)}
+            title="连接或切换已记忆的 SSH 远程终端"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-cyan-400 hover:bg-cyan-500/15 cursor-pointer transition-colors"
+          >
+            <Server className="w-3 h-3" />
+            SSH
           </button>
         </div>
 

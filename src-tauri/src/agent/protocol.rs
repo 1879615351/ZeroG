@@ -56,6 +56,11 @@ pub enum AgentStreamEvent {
         turn_index: u32,
         pre_turn_tree: Option<String>,
     },
+    SessionInitialized {
+        thread_id: String,
+        driver_kind: String,
+        session_id: String,
+    },
     ThoughtDelta {
         thread_id: String,
         message_id: String,

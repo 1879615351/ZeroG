@@ -2,6 +2,7 @@ import React, { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useAppStore } from "@/stores/useAppStore";
 import { Sidebar } from "@/components/layout/Sidebar";
+import { WindowResizeEdges } from "@/components/layout/WindowControls";
 import { ThreadView } from "@/components/thread/ThreadView";
 import { DiffInspector } from "@/components/review/DiffInspector";
 import { TerminalDrawer } from "@/components/terminal/TerminalDrawer";
@@ -13,6 +14,8 @@ import { CommandPalette } from "./CommandPalette";
 import { ProtocolInspectorModal } from "./ProtocolInspectorModal";
 import { QuotaModal } from "./QuotaModal";
 import { AccountModal } from "./AccountModal";
+import { SshModal } from "./SshModal";
+import { AgyCliSetupModal } from "./AgyCliSetupModal";
 import { api } from "@/lib/api";
 import type { AuthStatusDto } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -166,6 +169,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="w-screen h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] overflow-hidden">
+      <WindowResizeEdges />
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left Project & Thread Sidebar (hidden in pop-out single-thread windows) */}
         {!popoutThreadId && sidebarOpen && <Sidebar />}
@@ -197,6 +201,8 @@ export const App: React.FC = () => {
       <ProtocolInspectorModal />
       <QuotaModal />
       <AccountModal />
+      <SshModal />
+      <AgyCliSetupModal />
 
       {/* Toast Notification Pill */}
       {toast && (
@@ -204,10 +210,10 @@ export const App: React.FC = () => {
           className={cn(
             "fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl text-xs font-medium shadow-xl border transition-all",
             toast.kind === "error"
-              ? "bg-red-950/95 border-red-500/40 text-red-200"
+              ? "bg-red-50 dark:bg-red-950/95 border-red-300 dark:border-red-500/40 text-red-700 dark:text-red-200"
               : toast.kind === "success"
-              ? "bg-emerald-950/95 border-emerald-500/40 text-emerald-200"
-              : "bg-zinc-900/95 border-zinc-700 text-zinc-100"
+              ? "bg-emerald-50 dark:bg-emerald-950/95 border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-200"
+              : "bg-white dark:bg-zinc-900/95 border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
           )}
         >
           {toast.message}

@@ -22,6 +22,20 @@ export interface CliEnvironmentStatus {
   hydrated_path: string;
 }
 
+export interface AgyUpdateStatusDto {
+  state: "missing" | "update_available" | "up_to_date" | "installed_offline" | string;
+  agy_found: boolean;
+  agy_path: string | null;
+  installed_version: string | null;
+  latest_version: string | null;
+  update_available: boolean;
+  release_notes: string | null;
+  install_command: string;
+  update_command: string;
+  docs_url: string;
+  checked_at: number;
+}
+
 export interface ModelOptionDto {
   id: string;
   label: string;
@@ -139,9 +153,59 @@ export interface WorktreeRecord {
   last_used_at: number;
 }
 
-export type ThreadEnvType = "local" | "worktree" | "remote";
+export type ThreadEnvType = "local" | "worktree" | "remote" | "ssh";
 export type ThreadStatus = "idle" | "running" | "waiting_approval" | "error";
 export type FollowUpBehavior = "steer" | "queue";
+
+export interface SshHostRecord {
+  id: string;
+  label: string;
+  host: string;
+  port: number;
+  username: string | null;
+  identity_file: string | null;
+  remote_workdir: string;
+  extra_args: string | null;
+  last_connected_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface SshProbeResultDto {
+  reachable: boolean;
+  system_info: string | null;
+  remote_agy_path: string | null;
+  remote_agy_version: string | null;
+  workdir_resolved: string | null;
+  install_command: string;
+  message: string;
+}
+
+export interface GlobalMemorySummaryResultDto {
+  merged_markdown: string;
+  saved: boolean;
+  global_memory_path: string;
+  byte_size: number;
+  source_threads_count: number;
+}
+
+export interface ComposerDraft {
+  text: string;
+  attachments: PromptAttachment[];
+}
+
+export interface OpenSshWorkspaceDto {
+  project: Project;
+  thread: Thread;
+}
+
+export interface SideQuestionAnswerDto {
+  id: string;
+  thread_id: string;
+  question: string;
+  answer_md: string;
+  created_at: number;
+}
 
 export interface Thread {
   id: string;
@@ -273,6 +337,12 @@ export type AgentStreamEvent =
       assistant_message_id: string;
       turn_index: number;
       pre_turn_tree: string | null;
+    }
+  | {
+      type: "session_initialized";
+      thread_id: string;
+      driver_kind: string;
+      session_id: string;
     }
   | {
       type: "thought_delta";

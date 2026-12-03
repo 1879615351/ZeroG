@@ -6,9 +6,8 @@ import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
 import { markdown } from "@codemirror/lang-markdown";
 import { python } from "@codemirror/lang-python";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { MarkdownRenderer } from "@/components/common/MarkdownRenderer";
 import {
   AtSign,
   Check,
@@ -52,22 +51,22 @@ function languageExtensionForPath(path: string) {
 
 const DiffPatchBlock: React.FC<{ diff: FileDiffDto }> = ({ diff }) => {
   return (
-    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
-      <div className="px-3 py-1.5 bg-zinc-200/50 dark:bg-zinc-900/80 border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px] font-mono-code">
-        <span className="truncate text-[var(--text-primary)]">{diff.path}</span>
+    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden shadow-2xs">
+      <div className="px-3 py-1.5 bg-slate-100/90 dark:bg-zinc-900/80 border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px] font-mono-code">
+        <span className="truncate font-semibold text-[var(--text-primary)]">{diff.path}</span>
         <span className="flex items-center gap-2 shrink-0">
-          <span className="text-emerald-500 font-semibold">+{diff.additions}</span>
-          <span className="text-red-500 font-semibold">-{diff.deletions}</span>
+          <span className="text-emerald-600 dark:text-emerald-400 font-bold">+{diff.additions}</span>
+          <span className="text-red-600 dark:text-red-400 font-bold">-{diff.deletions}</span>
         </span>
       </div>
 
-      <div className="divide-y divide-zinc-500/5 overflow-x-auto">
+      <div className="divide-y divide-slate-100/60 dark:divide-zinc-500/5 overflow-x-auto">
         {diff.lines.map((ln, idx) => {
           if (ln.kind === "hunk") {
             return (
               <div
                 key={idx}
-                className="px-3 py-1 bg-blue-500/10 text-blue-500 font-mono-code text-[11px]"
+                className="px-3 py-1 bg-[#eff6ff] dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-mono-code text-[11px] font-medium"
               >
                 {ln.content}
               </div>
@@ -79,18 +78,18 @@ const DiffPatchBlock: React.FC<{ diff: FileDiffDto }> = ({ diff }) => {
               className={cn(
                 "flex items-start font-mono-code text-[11.5px] leading-5 px-2",
                 ln.kind === "add" &&
-                  "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+                  "bg-[#dcfce7] dark:bg-emerald-500/15 text-[#047857] dark:text-emerald-300",
                 ln.kind === "del" &&
-                  "bg-red-500/12 text-red-600 dark:text-red-300"
+                  "bg-[#fee2e2] dark:bg-red-500/15 text-[#b91c1c] dark:text-red-300"
               )}
             >
-              <span className="w-8 shrink-0 text-right pr-2 text-zinc-400 select-none">
+              <span className="w-8 shrink-0 text-right pr-2 text-slate-400 dark:text-zinc-500 select-none">
                 {ln.old_line ?? ""}
               </span>
-              <span className="w-8 shrink-0 text-right pr-2 text-zinc-400 select-none">
+              <span className="w-8 shrink-0 text-right pr-2 text-slate-400 dark:text-zinc-500 select-none">
                 {ln.new_line ?? ""}
               </span>
-              <span className="w-4 shrink-0 select-none opacity-60">
+              <span className="w-4 shrink-0 select-none font-bold opacity-80">
                 {ln.kind === "add" ? "+" : ln.kind === "del" ? "-" : " "}
               </span>
               <span className="whitespace-pre-wrap break-all flex-1">
@@ -168,7 +167,10 @@ export const FileReferenceInspector: React.FC = () => {
         setSnap(res);
         setEditDraft(res.content);
         setEditDirty(false);
-        setContentMode("code");
+        const mdFile = /\.(md|mdx|markdown)$/i.test(res.rel_path);
+        setContentMode(
+          mdFile && !inspectedFile.startLine ? "preview" : "code"
+        );
 
         if (inspectedFile.startLine) {
           setHighlightRange({
@@ -258,7 +260,7 @@ export const FileReferenceInspector: React.FC = () => {
 
   const isMarkdown = useMemo(() => {
     const p = snap?.rel_path.toLowerCase() || "";
-    return p.endsWith(".md") || p.endsWith(".mdx");
+    return p.endsWith(".md") || p.endsWith(".mdx") || p.endsWith(".markdown");
   }, [snap?.rel_path]);
 
   const handleCopyPath = async () => {
@@ -452,17 +454,17 @@ export const FileReferenceInspector: React.FC = () => {
 
             {/* Segmented Switcher: 文件内容 vs 变更记录 */}
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1 bg-zinc-200/65 dark:bg-zinc-900 p-0.5 rounded-lg">
+              <div className="flex items-center gap-1 bg-slate-200/75 dark:bg-zinc-900 p-1 rounded-xl">
                 <button
                   onClick={() => setSubTab("content")}
                   className={cn(
-                    "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer",
+                    "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] transition-all cursor-pointer",
                     subTab === "content"
-                      ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-2xs"
-                      : "text-zinc-500 hover:text-[var(--text-primary)]"
+                      ? "bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 font-bold shadow-2xs"
+                      : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 font-medium"
                   )}
                 >
-                  <FileText className="w-3 h-3 text-blue-500" />
+                  <FileText className="w-3 h-3 text-blue-600 dark:text-blue-400" />
                   文件内容
                   {snap.exists && (
                     <span className="text-[10px] font-mono-code opacity-70">
@@ -474,16 +476,16 @@ export const FileReferenceInspector: React.FC = () => {
                 <button
                   onClick={() => setSubTab("changes")}
                   className={cn(
-                    "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer",
+                    "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] transition-all cursor-pointer",
                     subTab === "changes"
-                      ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-2xs"
-                      : "text-zinc-500 hover:text-[var(--text-primary)]"
+                      ? "bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 font-bold shadow-2xs"
+                      : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 font-medium"
                   )}
                 >
-                  <History className="w-3 h-3 text-emerald-500" />
+                  <History className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                   变更记录
                   {snap.working_diff ? (
-                    <span className="px-1.5 rounded-full text-[9.5px] font-semibold bg-amber-500/20 text-amber-600 dark:text-amber-400">
+                    <span className="px-1.5 rounded-full text-[9.5px] font-semibold bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400">
                       未提交
                     </span>
                   ) : snap.commits.length > 0 ? (
@@ -503,14 +505,14 @@ export const FileReferenceInspector: React.FC = () => {
                         setContentMode((m) => (m === "preview" ? "code" : "preview"))
                       }
                       className={cn(
-                        "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors",
+                        "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer",
                         contentMode === "preview"
-                          ? "bg-blue-500/15 text-blue-500"
-                          : "text-zinc-500 hover:text-[var(--text-primary)]"
+                          ? "bg-blue-500/15 text-blue-600 dark:text-blue-400"
+                          : "bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500 hover:text-[var(--text-primary)]"
                       )}
                     >
                       <Eye className="w-3 h-3" />
-                      预览
+                      {contentMode === "preview" ? "查看源码" : "渲染预览"}
                     </button>
                   )}
 
@@ -563,10 +565,11 @@ export const FileReferenceInspector: React.FC = () => {
                   二进制文件（{formatBytes(snap.size_bytes)}），不支持文本预览。
                 </div>
               ) : contentMode === "preview" && isMarkdown ? (
-                <div className="p-4 prose prose-sm dark:prose-invert max-w-none text-[13px] leading-relaxed">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                    {snap.content}
-                  </ReactMarkdown>
+                <div className="p-4">
+                  <MarkdownRenderer
+                    content={snap.content}
+                    className="text-[13px] leading-relaxed"
+                  />
                 </div>
               ) : contentMode === "edit" ? (
                 <div

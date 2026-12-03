@@ -3,10 +3,12 @@ import { api } from "@/lib/api";
 import { parseFileReference } from "@/lib/utils";
 import type {
   AgentStreamEvent,
+  AgyUpdateStatusDto,
   AuthStatusDto,
   Automation,
   AutomationRun,
   CliEnvironmentStatus,
+  ComposerDraft,
   FileDiffDto,
   GitRepoStatus,
   GoogleLoginMethod,
@@ -19,6 +21,8 @@ import type {
   QueuedPromptItem,
   QuotaSummaryDto,
   ReviewComment,
+  SideQuestionAnswerDto,
+  SshHostRecord,
   SubagentRunItem,
   Thread,
   ThreadEnvType,
@@ -43,7 +47,9 @@ interface AppStoreState {
   theme: "dark" | "light";
   centerView: CenterViewMode;
   sidebarOpen: boolean;
+  sidebarWidth: number;
   diffPaneOpen: boolean;
+  diffPaneWidth: number;
   rightPaneTab: RightPaneTab;
   terminalOpen: boolean;
   settingsOpen: boolean;
@@ -52,7 +58,24 @@ interface AppStoreState {
   protocolInspectorOpen: boolean;
   quotaModalOpen: boolean;
   accountModalOpen: boolean;
+  sshModalOpen: boolean;
+  agySetupModalOpen: boolean;
   popoutThreadId: string | null;
+
+  // SSH Remote Hosts Memory
+  sshHosts: SshHostRecord[];
+  pendingSshPtyRequest: {
+    hostId: string;
+    initialCommand?: string | null;
+  } | null;
+
+  // agy CLI Install & Update Status
+  agyUpdateStatus: AgyUpdateStatusDto | null;
+  agyUpdateLoading: boolean;
+
+  // Orchestration & Memory Automation Preferences
+  autoSubagentsEnabled: boolean;
+  autoMemorySummarizeEnabled: boolean;
 
   // Google Account (agy official auth)
   authStatus: AuthStatusDto | null;
@@ -79,9 +102,12 @@ interface AppStoreState {
   queuesByThread: Record<string, QueuedPromptItem[]>;
   permissionsByThread: Record<string, PendingPermissionDto[]>;
   subagentsByThread: Record<string, SubagentRunItem[]>;
+  sideAnswersByThread: Record<string, SideQuestionAnswerDto[]>;
+  sideQuestionBusy: boolean;
   protocolFrames: ProtocolFrameLog[];
 
-  // Composer external injection
+  // Composer persistent drafts & external injection
+  composerDraftsByThread: Record<string, ComposerDraft>;
   composerInjectedText: string;
   composerInjectedAttachments: PromptAttachment[];
 
@@ -108,8 +134,10 @@ interface AppStoreState {
   initApp: (popoutThreadId?: string | null) => Promise<void>;
   setTheme: (theme: "dark" | "light") => void;
   setCenterView: (view: CenterViewMode) => void;
-  toggleSidebar: () => void;
+  toggleSidebar: (force?: boolean) => void;
+  setSidebarWidth: (width: number) => void;
   toggleDiffPane: (force?: boolean) => void;
+  setDiffPaneWidth: (width: number) => void;
   setRightPaneTab: (tab: RightPaneTab) => void;
   toggleTerminal: (force?: boolean) => void;
   setSettingsOpen: (
@@ -120,7 +148,24 @@ interface AppStoreState {
   setProtocolInspectorOpen: (open: boolean) => void;
   setQuotaModalOpen: (open: boolean) => void;
   setAccountModalOpen: (open: boolean) => void;
+  setSshModalOpen: (open: boolean) => void;
+  setAgySetupModalOpen: (open: boolean) => void;
   showToast: (message: string, kind?: "info" | "success" | "error") => void;
+
+  checkAgyUpdate: (openModalIfMissing?: boolean) => Promise<void>;
+  startLocalAgyTerminalSetup: (mode: "install" | "update") => void;
+  setAutoSubagentsEnabled: (enabled: boolean) => void;
+  setAutoMemorySummarizeEnabled: (enabled: boolean) => void;
+  setComposerDraft: (threadKey: string, patch: Partial<ComposerDraft>) => void;
+  clearComposerDraft: (threadKey: string) => void;
+
+  refreshSshHosts: () => Promise<void>;
+  connectSshTerminal: (hostId: string, initialCommand?: string | null) => void;
+  consumePendingSshPtyRequest: () => {
+    hostId: string;
+    initialCommand?: string | null;
+  } | null;
+  openSshWorkspace: (hostId: string) => Promise<void>;
 
   refreshAuthStatus: () => Promise<void>;
   loginGoogle: (opts: {
@@ -162,8 +207,10 @@ interface AppStoreState {
   sendPrompt: (
     text: string,
     attachments: PromptAttachment[],
-    overrideBehavior?: "steer" | "queue"
+    overrideBehavior?: "interject" | "steer" | "queue"
   ) => Promise<void>;
+  askSideQuestion: (question: string) => Promise<void>;
+  dismissSideAnswer: (threadId: string, id: string) => void;
   handleStreamEvent: (evt: AgentStreamEvent) => void;
   cancelActiveTurn: (threadId?: string) => Promise<void>;
   injectIntoComposer: (text?: string, attachments?: PromptAttachment[]) => void;
@@ -186,10 +233,12 @@ interface AppStoreState {
 }
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
-  theme: "dark",
+  theme: "light",
   centerView: "thread",
   sidebarOpen: true,
+  sidebarWidth: 272,
   diffPaneOpen: true,
+  diffPaneWidth: 480,
   rightPaneTab: "diff",
   terminalOpen: false,
   settingsOpen: false,
@@ -198,7 +247,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   protocolInspectorOpen: false,
   quotaModalOpen: false,
   accountModalOpen: false,
+  sshModalOpen: false,
+  agySetupModalOpen: false,
   popoutThreadId: null,
+
+  sshHosts: [],
+  pendingSshPtyRequest: null,
+
+  agyUpdateStatus: null,
+  agyUpdateLoading: false,
+
+  autoSubagentsEnabled: true,
+  autoMemorySummarizeEnabled: false,
 
   authStatus: null,
   authLoading: false,
@@ -220,8 +280,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   queuesByThread: {},
   permissionsByThread: {},
   subagentsByThread: {},
+  sideAnswersByThread: {},
+  sideQuestionBusy: false,
   protocolFrames: [],
 
+  composerDraftsByThread: {},
   composerInjectedText: "",
   composerInjectedAttachments: [],
 
@@ -251,13 +314,37 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setTheme: (theme) => {
     document.documentElement.classList.toggle("dark", theme === "dark");
+    try {
+      localStorage.setItem("zerog-theme", theme);
+    } catch {
+      // ignore storage quota errors
+    }
     set({ theme });
   },
 
   setCenterView: (centerView) => set({ centerView }),
-  toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
+  toggleSidebar: (force) =>
+    set((s) => ({ sidebarOpen: force !== undefined ? force : !s.sidebarOpen })),
+  setSidebarWidth: (rawWidth) => {
+    const sidebarWidth = Math.max(210, Math.min(460, Math.round(rawWidth)));
+    try {
+      localStorage.setItem("zerog-sidebar-width", String(sidebarWidth));
+    } catch {
+      // ignore
+    }
+    set({ sidebarWidth });
+  },
   toggleDiffPane: (force) =>
     set((s) => ({ diffPaneOpen: force !== undefined ? force : !s.diffPaneOpen })),
+  setDiffPaneWidth: (rawWidth) => {
+    const diffPaneWidth = Math.max(330, Math.min(840, Math.round(rawWidth)));
+    try {
+      localStorage.setItem("zerog-diff-width", String(diffPaneWidth));
+    } catch {
+      // ignore
+    }
+    set({ diffPaneWidth });
+  },
   setRightPaneTab: (rightPaneTab) => set({ rightPaneTab, diffPaneOpen: true }),
   toggleTerminal: (force) =>
     set((s) => ({ terminalOpen: force !== undefined ? force : !s.terminalOpen })),
@@ -273,6 +360,165 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set({ accountModalOpen });
     if (accountModalOpen && !get().authLoading && !get().authBusy) {
       get().refreshAuthStatus();
+    }
+  },
+  setSshModalOpen: (sshModalOpen) => {
+    set({ sshModalOpen });
+    if (sshModalOpen) {
+      get().refreshSshHosts();
+    }
+  },
+  setAgySetupModalOpen: (agySetupModalOpen) => {
+    set({ agySetupModalOpen });
+    if (agySetupModalOpen && !get().agyUpdateLoading) {
+      get().checkAgyUpdate(false);
+    }
+  },
+
+  checkAgyUpdate: async (openModalIfMissing = false) => {
+    if (get().agyUpdateLoading) return;
+    set({ agyUpdateLoading: true });
+    try {
+      const status = await api.checkAgyUpdateStatus();
+      set({ agyUpdateStatus: status, agyUpdateLoading: false });
+      if (!status.agy_found && openModalIfMissing) {
+        set({ agySetupModalOpen: true });
+      } else if (status.update_available && status.latest_version) {
+        get().showToast(
+          `检测到 Antigravity CLI 新版本 v${status.latest_version}（当前 ${status.installed_version || "旧版"}），可在左下角一键更新`,
+          "info"
+        );
+      }
+    } catch {
+      set({ agyUpdateLoading: false });
+    }
+  },
+
+  startLocalAgyTerminalSetup: (mode) => {
+    const st = get().agyUpdateStatus;
+    const os = get().cliEnv?.os || "linux";
+    const installCmd =
+      st?.install_command ||
+      (os === "windows"
+        ? "irm https://antigravity.google/cli/install.ps1 | iex"
+        : "curl -fsSL https://antigravity.google/cli/install.sh | bash");
+    const cmd =
+      mode === "install"
+        ? `${installCmd} && agy --version`
+        : `${st?.update_command || "agy update"} && agy --version`;
+    set({
+      terminalBootCommand: `__ZEROG_AGY_SETUP__:${cmd}`,
+      terminalOpen: true,
+      agySetupModalOpen: false,
+    });
+    get().showToast(
+      mode === "install"
+        ? "已在底部集成终端启动 `agy` 官方安装脚本，安装完成后将自动刷新环境"
+        : "已在底部集成终端执行 `agy update`，升级完成后将自动刷新版本状态",
+      "info"
+    );
+  },
+
+  setAutoSubagentsEnabled: (autoSubagentsEnabled) => {
+    try {
+      localStorage.setItem(
+        "zerog-auto-subagents",
+        autoSubagentsEnabled ? "1" : "0"
+      );
+    } catch {
+      // ignore
+    }
+    set({ autoSubagentsEnabled });
+  },
+
+  setAutoMemorySummarizeEnabled: (autoMemorySummarizeEnabled) => {
+    try {
+      localStorage.setItem(
+        "zerog-auto-global-memory",
+        autoMemorySummarizeEnabled ? "1" : "0"
+      );
+    } catch {
+      // ignore
+    }
+    set({ autoMemorySummarizeEnabled });
+  },
+
+  setComposerDraft: (threadKey, patch) => {
+    set((s) => {
+      const prev = s.composerDraftsByThread[threadKey] || {
+        text: "",
+        attachments: [],
+      };
+      const nextDraft: ComposerDraft = {
+        text: patch.text !== undefined ? patch.text : prev.text,
+        attachments:
+          patch.attachments !== undefined ? patch.attachments : prev.attachments,
+      };
+      const nextMap = { ...s.composerDraftsByThread, [threadKey]: nextDraft };
+      try {
+        localStorage.setItem("zerog-composer-drafts", JSON.stringify(nextMap));
+      } catch {
+        // ignore
+      }
+      return { composerDraftsByThread: nextMap };
+    });
+  },
+
+  clearComposerDraft: (threadKey) => {
+    set((s) => {
+      const nextMap = { ...s.composerDraftsByThread };
+      delete nextMap[threadKey];
+      try {
+        localStorage.setItem("zerog-composer-drafts", JSON.stringify(nextMap));
+      } catch {
+        // ignore
+      }
+      return { composerDraftsByThread: nextMap };
+    });
+  },
+
+  refreshSshHosts: async () => {
+    try {
+      const sshHosts = await api.listSshHosts();
+      set({ sshHosts });
+    } catch {
+      // ignore
+    }
+  },
+
+  connectSshTerminal: (hostId: string, initialCommand?: string | null) => {
+    set({
+      pendingSshPtyRequest: { hostId, initialCommand: initialCommand || null },
+      terminalOpen: true,
+      sshModalOpen: false,
+    });
+  },
+
+  consumePendingSshPtyRequest: () => {
+    const req = get().pendingSshPtyRequest;
+    if (req) set({ pendingSshPtyRequest: null });
+    return req;
+  },
+
+  openSshWorkspace: async (hostId: string) => {
+    try {
+      const { project, thread } = await api.openSshWorkspace(hostId);
+      const [projects, threads, sshHosts] = await Promise.all([
+        api.listProjects(),
+        api.listThreads(get().showArchived),
+        api.listSshHosts(),
+      ]);
+      set({
+        projects,
+        threads,
+        sshHosts,
+        activeProjectId: project.id,
+        sshModalOpen: false,
+      });
+      await get().selectThread(thread.id);
+      get().showToast(`已打开 SSH 远程工作区：${project.name}`, "success");
+    } catch (e) {
+      get().showToast(`打开 SSH 工作区失败: ${String(e)}`, "error");
     }
   },
 
@@ -358,8 +604,49 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   initApp: async (popoutThreadId = null) => {
-    set({ popoutThreadId });
-    const [cliEnv, catalog, projects, threads, automations, triageRuns] =
+    // Restore theme, layout widths, orchestration prefs, and unsent drafts from localStorage
+    let savedTheme: "light" | "dark" = "light";
+    let sidebarWidth = 272;
+    let diffPaneWidth = 480;
+    let autoSubagentsEnabled = true;
+    let autoMemorySummarizeEnabled = false;
+    let composerDraftsByThread: Record<string, ComposerDraft> = {};
+
+    try {
+      const rawTheme = localStorage.getItem("zerog-theme");
+      if (rawTheme === "dark" || rawTheme === "light") {
+        savedTheme = rawTheme;
+      }
+      const sw = Number.parseInt(localStorage.getItem("zerog-sidebar-width") || "", 10);
+      if (Number.isFinite(sw) && sw >= 210 && sw <= 460) sidebarWidth = sw;
+      const dw = Number.parseInt(localStorage.getItem("zerog-diff-width") || "", 10);
+      if (Number.isFinite(dw) && dw >= 330 && dw <= 840) diffPaneWidth = dw;
+      const asub = localStorage.getItem("zerog-auto-subagents");
+      if (asub === "0") autoSubagentsEnabled = false;
+      const amem = localStorage.getItem("zerog-auto-global-memory");
+      if (amem === "1") autoMemorySummarizeEnabled = true;
+      const rawDrafts = localStorage.getItem("zerog-composer-drafts");
+      if (rawDrafts) {
+        const parsed = JSON.parse(rawDrafts);
+        if (parsed && typeof parsed === "object") {
+          composerDraftsByThread = parsed;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    document.documentElement.classList.toggle("dark", savedTheme === "dark");
+    set({
+      popoutThreadId,
+      theme: savedTheme,
+      sidebarWidth,
+      diffPaneWidth,
+      autoSubagentsEnabled,
+      autoMemorySummarizeEnabled,
+      composerDraftsByThread,
+    });
+
+    const [cliEnv, catalog, projects, threads, automations, triageRuns, sshHosts] =
       await Promise.all([
         api.detectCliEnvironment(),
         api.listModelsAndAgents(),
@@ -367,6 +654,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         api.listThreads(false),
         api.listAutomations(),
         api.listTriageRuns(),
+        api.listSshHosts(),
       ]);
 
     set({
@@ -376,12 +664,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       threads,
       automations,
       triageRuns,
+      sshHosts,
       activeProjectId: projects[0]?.id ?? null,
     });
 
-    // Fetch quota & auth state non-blockingly so main workbench opens immediately
+    // Fetch quota, auth state, and agy CLI install/update status non-blockingly
     get().refreshQuota();
-    if (!popoutThreadId) get().refreshAuthStatus();
+    if (!popoutThreadId) {
+      get().refreshAuthStatus();
+      get().checkAgyUpdate(true);
+    }
 
     const targetThreadId = popoutThreadId || threads[0]?.id || null;
     if (targetThreadId) {
@@ -595,6 +887,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           text,
           attachments,
           override_behavior: overrideBehavior,
+          auto_subagents: get().autoSubagentsEnabled,
         },
         get().handleStreamEvent
       );
@@ -605,7 +898,47 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
+  askSideQuestion: async (question: string) => {
+    const threadId = get().activeThreadId;
+    if (!threadId || !question.trim() || get().sideQuestionBusy) return;
+    set({ sideQuestionBusy: true });
+    try {
+      const ans = await api.askSideQuestion(threadId, question.trim());
+      set((s) => ({
+        sideQuestionBusy: false,
+        sideAnswersByThread: {
+          ...s.sideAnswersByThread,
+          [threadId]: [...(s.sideAnswersByThread[threadId] || []), ans],
+        },
+      }));
+    } catch (e) {
+      set({ sideQuestionBusy: false });
+      get().showToast(`旁白快问失败: ${String(e)}`, "error");
+    }
+  },
+
+  dismissSideAnswer: (threadId: string, id: string) => {
+    set((s) => ({
+      sideAnswersByThread: {
+        ...s.sideAnswersByThread,
+        [threadId]: (s.sideAnswersByThread[threadId] || []).filter(
+          (a) => a.id !== id
+        ),
+      },
+    }));
+  },
+
   handleStreamEvent: (evt: AgentStreamEvent) => {
+    if (evt.type === "session_initialized") {
+      set((s) => ({
+        threads: s.threads.map((t) =>
+          t.id === evt.thread_id
+            ? { ...t, external_session_id: evt.session_id }
+            : t
+        ),
+      }));
+      return;
+    }
     if (evt.type === "protocol_frame") {
       set((s) => ({
         protocolFrames: [...s.protocolFrames.slice(-199), evt],
@@ -754,9 +1087,21 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         const active = threads.find((t) => t.id === get().activeThreadId);
         if (active && active.id === tid) {
           get().refreshGitAndDiff(active.cwd);
-          get().refreshThreadSubagents(tid);
         }
+        get().refreshThreadSubagents(tid);
         get().refreshQuota();
+        if (
+          evt.type === "turn_completed" &&
+          evt.stop_reason === "end_turn" &&
+          get().autoMemorySummarizeEnabled
+        ) {
+          api
+            .summarizeGlobalMemory({
+              thread_id: tid,
+              apply_immediately: true,
+            })
+            .catch(() => {});
+        }
       });
     }
   },
@@ -771,6 +1116,26 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   injectIntoComposer: (text = "", attachments = []) => {
+    const draftKey = get().activeThreadId || "__new__";
+    const cur = get().composerDraftsByThread[draftKey] || {
+      text: "",
+      attachments: [],
+    };
+    const mergedText = text
+      ? cur.text
+        ? `${cur.text}\n\n${text}`
+        : text
+      : cur.text;
+    const mergedAtts = [...cur.attachments];
+    for (const a of attachments) {
+      if (!a.path || !mergedAtts.some((x) => x.path === a.path && x.label === a.label)) {
+        mergedAtts.push(a);
+      }
+    }
+    get().setComposerDraft(draftKey, {
+      text: mergedText,
+      attachments: mergedAtts,
+    });
     set({
       composerInjectedText: text,
       composerInjectedAttachments: attachments,

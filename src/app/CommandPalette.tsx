@@ -8,8 +8,10 @@ import {
   GitBranch,
   GitCompare,
   MessageSquare,
+  PanelLeft,
   Plus,
   Search,
+  Server,
   Settings,
   Terminal,
 } from "lucide-react";
@@ -24,10 +26,12 @@ export const CommandPalette: React.FC = () => {
     createNewThread,
     selectThread,
     setCenterView,
+    toggleSidebar,
     toggleDiffPane,
     toggleTerminal,
     setSettingsOpen,
     setAccountModalOpen,
+    setSshModalOpen,
     theme,
     setTheme,
   } = useAppStore();
@@ -73,6 +77,18 @@ export const CommandPalette: React.FC = () => {
       shortcut: "WT",
       icon: GitBranch,
       action: () => createNewThread({ envType: "worktree" }),
+    },
+    {
+      label: "SSH Remote Connections & Host Memory (SSH 远程连接与主机记忆)",
+      shortcut: "SSH",
+      icon: Server,
+      action: () => setSshModalOpen(true),
+    },
+    {
+      label: "Toggle Left Sidebar (收起/展开左侧边栏)",
+      shortcut: "⌘B",
+      icon: PanelLeft,
+      action: () => toggleSidebar(),
     },
     {
       label: "Open Repository File Explorer (打开仓库文件查看页)",

@@ -177,6 +177,11 @@ where
                                 .and_then(|v| v.as_str())
                             {
                                 session_id = cid.to_string();
+                                emit_event(AgentStreamEvent::SessionInitialized {
+                                    thread_id: thread.id.clone(),
+                                    driver_kind: "stream_json".to_string(),
+                                    session_id: session_id.clone(),
+                                });
                             }
                         }
                         "step_update" => {

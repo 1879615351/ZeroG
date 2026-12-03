@@ -2,9 +2,12 @@ import React, { useEffect, useState } from "react";
 import {
   BrainCircuit,
   CircleUserRound,
+  Edit3,
+  Eye,
   FolderGit2,
   GitBranch,
   Globe,
+  Loader2,
   Lock,
   Plus,
   Save,
@@ -12,11 +15,13 @@ import {
   Shield,
   Sparkles,
   Trash2,
+  WandSparkles,
   X,
 } from "lucide-react";
 import { useAppStore } from "@/stores/useAppStore";
 import { api } from "@/lib/api";
 import { cn, formatBytes } from "@/lib/utils";
+import { MarkdownRenderer } from "@/components/common/MarkdownRenderer";
 import type { CliSettingsDto, MemorySnapshotDto, WorktreeRecord } from "@/lib/types";
 
 const MEMORY_SNIPPETS = [
@@ -44,6 +49,9 @@ export const SettingsModal: React.FC = () => {
     cliEnv,
     projects,
     activeProjectId,
+    activeThreadId,
+    autoMemorySummarizeEnabled,
+    setAutoMemorySummarizeEnabled,
     refreshEnvironment,
     showToast,
   } = useAppStore();
@@ -64,6 +72,9 @@ export const SettingsModal: React.FC = () => {
   const [sharedFileName, setSharedFileName] = useState<"AGENTS.md" | "GEMINI.md">("AGENTS.md");
   const [memorySnap, setMemorySnap] = useState<MemorySnapshotDto | null>(null);
   const [globalMemDraft, setGlobalMemDraft] = useState("");
+  const [globalPreviewMode, setGlobalPreviewMode] = useState<boolean>(false);
+  const [summarizingScope, setSummarizingScope] = useState<"thread" | "recent" | null>(null);
+  const [memFocusHint, setMemFocusHint] = useState("");
   const [projSharedDraft, setProjSharedDraft] = useState("");
   const [projPrivateDraft, setProjPrivateDraft] = useState("");
 
@@ -86,6 +97,7 @@ export const SettingsModal: React.FC = () => {
       .then((snap) => {
         setMemorySnap(snap);
         setGlobalMemDraft(snap.global_memory_content);
+        setGlobalPreviewMode(Boolean(snap.global_memory_content.trim()));
         setProjSharedDraft(snap.project_shared_content);
         setProjPrivateDraft(snap.project_private_memory);
         if (
@@ -160,6 +172,37 @@ export const SettingsModal: React.FC = () => {
       deny_rules: [...cliSettings.deny_rules, denyInput.trim()],
     });
     setDenyInput("");
+  };
+
+  const handleAgentSummarizeGlobalMemory = async (
+    scope: "thread" | "recent",
+    saveDirectly = true
+  ) => {
+    if (summarizingScope) return;
+    if (scope === "thread" && !activeThreadId) {
+      showToast("当前未选中活跃会话线程，已改为从近期全部会话提炼", "info");
+    }
+    const targetTid = scope === "thread" ? activeThreadId : null;
+    setSummarizingScope(scope);
+    try {
+      const res = await api.summarizeGlobalMemory({
+        thread_id: targetTid,
+        custom_focus: memFocusHint.trim() || null,
+        apply_immediately: saveDirectly,
+      });
+      setGlobalMemDraft(res.merged_markdown);
+      setGlobalPreviewMode(true);
+      showToast(
+        saveDirectly
+          ? `Agent 已从 ${res.source_threads_count || 1} 个会话提炼偏好并自动写入全局记忆`
+          : "Agent 已生成合并后的全局长期记忆草稿，确认后点击保存即可生效",
+        "success"
+      );
+    } catch (e) {
+      showToast(`Agent 自动提炼全局记忆失败: ${String(e)}`, "error");
+    } finally {
+      setSummarizingScope(null);
+    }
   };
 
   const globalBytes = new Blob([globalMemDraft]).size;
@@ -238,21 +281,44 @@ export const SettingsModal: React.FC = () => {
             <div className="space-y-6">
               {/* 1. Global Memory */}
               <section className="space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Globe className="w-4 h-4 text-blue-500" />
                     <span className="font-semibold text-sm text-[var(--text-primary)]">
                       全局长期记忆 (Global Memory)
                     </span>
                   </div>
-                  <span
-                    className={cn(
-                      "font-mono-code text-[11px]",
-                      globalBytes > byteCap ? "text-red-500 font-semibold" : "text-zinc-400"
+                  <div className="flex items-center gap-2">
+                    {globalMemDraft.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setGlobalPreviewMode((v) => !v)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-zinc-200/75 dark:bg-zinc-800 text-[var(--text-primary)] cursor-pointer"
+                      >
+                        {globalPreviewMode ? (
+                          <>
+                            <Edit3 className="w-3 h-3 text-blue-500" />
+                            编辑 Markdown
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="w-3 h-3 text-blue-500" />
+                            渲染预览
+                          </>
+                        )}
+                      </button>
                     )}
-                  >
-                    {formatBytes(globalBytes)} / {formatBytes(byteCap)}
-                  </span>
+                    <span
+                      className={cn(
+                        "font-mono-code text-[11px]",
+                        globalBytes > byteCap
+                          ? "text-red-500 font-semibold"
+                          : "text-zinc-400"
+                      )}
+                    >
+                      {formatBytes(globalBytes)} / {formatBytes(byteCap)}
+                    </span>
+                  </div>
                 </div>
 
                 <p className="text-[11px] text-zinc-500">
@@ -263,28 +329,102 @@ export const SettingsModal: React.FC = () => {
                   ，对本机所有项目、所有线程与 `agy` 会话全局常驻生效（适合个人语言偏好、通用编码风格与安全底线）。
                 </p>
 
+                {/* Agent Automatic Memory Distillation Card */}
+                <div className="p-3 rounded-xl border border-purple-500/30 bg-purple-500/8 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 font-semibold text-xs text-[var(--text-primary)]">
+                      <WandSparkles className="w-3.5 h-3.5 text-purple-500" />
+                      <span>由 Agent 自动总结记录全局长期记忆</span>
+                    </div>
+
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoMemorySummarizeEnabled}
+                        onChange={(e) =>
+                          setAutoMemorySummarizeEnabled(e.target.checked)
+                        }
+                      />
+                      <span>每轮对话结束后自动增量总结并更新全局记忆</span>
+                    </label>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <input
+                      value={memFocusHint}
+                      onChange={(e) => setMemFocusHint(e.target.value)}
+                      placeholder="可选补充提炼侧重点（例如：总结我的前后端技术栈偏好与注释风格）..."
+                      className="flex-1 min-w-[210px] px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-purple-500"
+                    />
+
+                    {activeThreadId && (
+                      <button
+                        type="button"
+                        disabled={!!summarizingScope}
+                        onClick={() => handleAgentSummarizeGlobalMemory("thread", true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-purple-600/15 hover:bg-purple-600/25 text-purple-700 dark:text-purple-300 border border-purple-500/30 cursor-pointer transition-colors"
+                      >
+                        {summarizingScope === "thread" ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5 text-purple-500" />
+                        )}
+                        从当前会话提炼保存
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={!!summarizingScope}
+                      onClick={() => handleAgentSummarizeGlobalMemory("recent", true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-purple-600 hover:bg-purple-500 text-white shadow-xs cursor-pointer transition-colors"
+                    >
+                      {summarizingScope === "recent" ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <WandSparkles className="w-3.5 h-3.5" />
+                      )}
+                      从近期会话一键总结记录
+                    </button>
+                  </div>
+                </div>
+
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <Sparkles className="w-3.5 h-3.5 text-amber-500" />
                   {MEMORY_SNIPPETS.map((snip, i) => (
                     <button
                       key={i}
-                      onClick={() =>
-                        setGlobalMemDraft((prev) => `${prev.trimEnd()}\n${snip.text}`)
-                      }
-                      className="px-2 py-0.5 rounded-md text-[11px] bg-zinc-200/70 dark:bg-zinc-800 hover:bg-blue-500/15 hover:text-blue-500 transition-colors"
+                      onClick={() => {
+                        setGlobalMemDraft((prev) => `${prev.trimEnd()}\n${snip.text}`);
+                        setGlobalPreviewMode(false);
+                      }}
+                      className="px-2 py-0.5 rounded-md text-[11px] bg-zinc-200/70 dark:bg-zinc-800 hover:bg-blue-500/15 hover:text-blue-500 transition-colors cursor-pointer"
                     >
                       {snip.label}
                     </button>
                   ))}
                 </div>
 
-                <textarea
-                  rows={6}
-                  value={globalMemDraft}
-                  onChange={(e) => setGlobalMemDraft(e.target.value)}
-                  placeholder="输入跨所有项目生效的全局记忆与长期指令（支持标准 Markdown）..."
-                  className="w-full p-3 rounded-xl font-mono-code text-xs bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus:outline-none focus:border-blue-500 leading-relaxed"
-                />
+                {globalPreviewMode && globalMemDraft.trim() ? (
+                  <div
+                    onDoubleClick={() => setGlobalPreviewMode(false)}
+                    title="双击进入 Markdown 源码编辑"
+                    className="p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] max-h-60 overflow-y-auto"
+                  >
+                    <MarkdownRenderer
+                      content={globalMemDraft}
+                      className="text-xs leading-relaxed"
+                    />
+                  </div>
+                ) : (
+                  <textarea
+                    rows={6}
+                    value={globalMemDraft}
+                    onChange={(e) => setGlobalMemDraft(e.target.value)}
+                    placeholder="输入跨所有项目生效的全局记忆与长期指令（支持标准 Markdown），或点击上方「从近期会话一键总结记录」由 Agent 自动生成..."
+                    className="w-full p-3 rounded-xl font-mono-code text-xs bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus:outline-none focus:border-blue-500 leading-relaxed"
+                  />
+                )}
               </section>
 
               {/* 2. Project-Scoped Memory */}

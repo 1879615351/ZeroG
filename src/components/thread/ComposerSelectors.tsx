@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Check,
   ChevronDown,
@@ -9,6 +10,7 @@ import {
   Globe,
   Laptop,
   Search,
+  Server,
   Shield,
   ShieldOff,
   Sparkles,
@@ -77,13 +79,13 @@ const POPOVER_SURFACE_CLASS =
   "animate-codex-popover rounded-2xl bg-[var(--bg-popover)] border border-[var(--border-popover)] shadow-[0_14px_38px_-8px_rgba(0,0,0,0.20)] dark:shadow-[0_18px_46px_-8px_rgba(0,0,0,0.72)] p-1.5 z-40 select-none";
 
 const PILL_TRIGGER_BASE =
-  "h-7 inline-flex items-center gap-1.5 px-2.5 rounded-full text-[11.5px] font-medium transition-all duration-150 cursor-pointer select-none border";
+  "h-7 inline-flex items-center gap-1.5 px-2.5 rounded-full text-[11.5px] font-semibold transition-all duration-150 cursor-pointer select-none border";
 
 const PILL_NEUTRAL =
-  "bg-zinc-200/55 dark:bg-zinc-800/75 hover:bg-zinc-200/90 dark:hover:bg-zinc-800 border-transparent hover:border-zinc-300/70 dark:hover:border-zinc-700/80 text-[var(--text-secondary)] hover:text-[var(--text-primary)]";
+  "bg-slate-100 dark:bg-zinc-800/80 hover:bg-slate-200/80 dark:hover:bg-zinc-700/80 border-slate-200/80 dark:border-zinc-700/60 text-slate-700 dark:text-zinc-200 hover:text-slate-950 dark:hover:text-white";
 
 const PILL_OPEN =
-  "bg-zinc-200/95 dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-[var(--text-primary)] shadow-2xs";
+  "bg-slate-200/95 dark:bg-zinc-800 border-slate-300 dark:border-zinc-600 text-slate-950 dark:text-white shadow-2xs";
 
 function describeModelSubtitle(m: ModelOptionDto): string {
   const key = `${m.id} ${m.label}`.toLowerCase();
@@ -224,6 +226,14 @@ const ENV_OPTIONS: Array<{
     iconColor: "text-emerald-500",
   },
   {
+    id: "ssh",
+    pill: "SSH 远程",
+    title: "SSH 远程服务器 (SSH Workspace)",
+    subtitle: "通过 SSH 连接已记忆的远程主机并在远端目录执行任务",
+    icon: Server,
+    iconColor: "text-cyan-500",
+  },
+  {
     id: "remote",
     pill: "Remote",
     title: "远程执行环境 (Remote Agent)",
@@ -234,7 +244,7 @@ const ENV_OPTIONS: Array<{
 ];
 
 /**
- * Shared outside-click + Escape hook for Composer popovers.
+ * Shared outside-click + Escape hook for Composer popovers (including portaled popovers).
  */
 export function usePopoverDismiss(
   openKey: OpenSelectorKey,
@@ -244,6 +254,10 @@ export function usePopoverDismiss(
   useEffect(() => {
     if (!openKey) return;
     const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      if (target?.closest?.("[data-composer-popover='true']")) {
+        return;
+      }
       if (
         containerRef.current &&
         !containerRef.current.contains(e.target as Node)
@@ -265,6 +279,89 @@ export function usePopoverDismiss(
     };
   }, [openKey, setOpenKey, containerRef]);
 }
+
+/**
+ * Portaled viewport-clamped floating popover so selector menus are never clipped
+ * by ancestor overflow boundaries, narrow center panes, or bottom terminal drawers.
+ */
+const FloatingPopover: React.FC<{
+  anchorRef: React.RefObject<HTMLElement | null>;
+  isOpen: boolean;
+  width: number;
+  children: React.ReactNode;
+}> = ({ anchorRef, isOpen, width, children }) => {
+  const [layout, setLayout] = useState<{
+    left: number;
+    bottom?: number;
+    top?: number;
+    maxHeight: number;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      setLayout(null);
+      return;
+    }
+    const updatePosition = () => {
+      const el = anchorRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const clampedWidth = Math.min(width, vw - 24);
+      const left = Math.max(12, Math.min(rect.left, vw - clampedWidth - 12));
+
+      const spaceAbove = rect.top - 16;
+      const spaceBelow = vh - rect.bottom - 16;
+
+      if (spaceAbove < 210 && spaceBelow > spaceAbove) {
+        setLayout({
+          left,
+          top: rect.bottom + 8,
+          maxHeight: Math.max(160, spaceBelow),
+        });
+      } else {
+        setLayout({
+          left,
+          bottom: Math.max(12, vh - rect.top + 8),
+          maxHeight: Math.max(160, spaceAbove),
+        });
+      }
+    };
+
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [isOpen, width, anchorRef]);
+
+  if (!isOpen || !layout || typeof document === "undefined") return null;
+
+  return createPortal(
+    <div
+      data-composer-popover="true"
+      style={{
+        position: "fixed",
+        left: `${layout.left}px`,
+        ...(layout.bottom !== undefined
+          ? { bottom: `${layout.bottom}px` }
+          : { top: `${layout.top}px` }),
+        width: `min(${width}px, calc(100vw - 24px))`,
+        maxHeight: `${layout.maxHeight}px`,
+      }}
+      className={cn(
+        POPOVER_SURFACE_CLASS,
+        "z-[70] flex flex-col overflow-y-auto"
+      )}
+    >
+      {children}
+    </div>,
+    document.body
+  );
+};
 
 // ---------------------------------------------------------------------------
 // 0. Environment Selector (Codex Desktop style, used before thread creation)
@@ -288,7 +385,7 @@ export const EnvironmentSelectorPopover: React.FC<{
     return (
       <span
         title={`当前会话绑定环境：${meta.title}`}
-        className="h-7 inline-flex items-center gap-1.5 px-2.5 rounded-full text-[11.5px] font-medium bg-zinc-200/45 dark:bg-zinc-800/55 text-zinc-500 border border-transparent"
+        className="h-7 inline-flex items-center gap-1.5 px-2.5 rounded-full text-[11.5px] font-semibold bg-slate-100 dark:bg-zinc-800/70 text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-zinc-700/60"
       >
         <Icon className={cn("w-3.5 h-3.5 shrink-0", meta.iconColor)} />
         <span className="max-w-[110px] truncate">{label}</span>
@@ -296,12 +393,14 @@ export const EnvironmentSelectorPopover: React.FC<{
     );
   }
 
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const current = ENV_OPTIONS.find((e) => e.id === value) || ENV_OPTIONS[0];
   const CurrentIcon = current.icon;
 
   return (
     <div className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={onToggle}
         title="选择新线程运行环境"
@@ -317,47 +416,45 @@ export const EnvironmentSelectorPopover: React.FC<{
         />
       </button>
 
-      {isOpen && (
-        <div className={cn(POPOVER_SURFACE_CLASS, "absolute bottom-full left-0 mb-2 w-72")}>
-          <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            运行环境 · Environment
-          </div>
-          <div className="space-y-0.5">
-            {ENV_OPTIONS.map((opt) => {
-              const Icon = opt.icon;
-              const selected = opt.id === value;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onSelect(opt.id)}
-                  className={cn(
-                    "w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors",
-                    selected
-                      ? "bg-blue-500/10 dark:bg-blue-500/15"
-                      : "hover:bg-[var(--bg-hover)]"
-                  )}
-                >
-                  <div className="w-6 h-6 rounded-lg bg-zinc-200/70 dark:bg-zinc-800/90 flex items-center justify-center shrink-0 mt-0.5">
-                    <Icon className={cn("w-3.5 h-3.5", opt.iconColor)} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[12.5px] font-medium text-[var(--text-primary)] leading-snug">
-                      {opt.title}
-                    </div>
-                    <div className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
-                      {opt.subtitle}
-                    </div>
-                  </div>
-                  {selected && (
-                    <Check className="w-4 h-4 text-blue-500 shrink-0 mt-1" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+      <FloatingPopover anchorRef={triggerRef} isOpen={isOpen} width={288}>
+        <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          运行环境 · Environment
         </div>
-      )}
+        <div className="space-y-0.5">
+          {ENV_OPTIONS.map((opt) => {
+            const Icon = opt.icon;
+            const selected = opt.id === value;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onSelect(opt.id)}
+                className={cn(
+                  "w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer",
+                  selected
+                    ? "bg-blue-500/10 dark:bg-blue-500/15"
+                    : "hover:bg-[var(--bg-hover)]"
+                )}
+              >
+                <div className="w-6 h-6 rounded-lg bg-zinc-200/70 dark:bg-zinc-800/90 flex items-center justify-center shrink-0 mt-0.5">
+                  <Icon className={cn("w-3.5 h-3.5", opt.iconColor)} />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[12.5px] font-medium text-[var(--text-primary)] leading-snug">
+                    {opt.title}
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
+                    {opt.subtitle}
+                  </div>
+                </div>
+                {selected && (
+                  <Check className="w-4 h-4 text-blue-500 shrink-0 mt-1" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </FloatingPopover>
     </div>
   );
 };
@@ -374,6 +471,7 @@ export const ModelSelectorPopover: React.FC<{
   onSelect: (modelId: string) => void;
 }> = ({ models, currentModelId, isOpen, onToggle, onSelect }) => {
   const [filter, setFilter] = useState("");
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -405,6 +503,7 @@ export const ModelSelectorPopover: React.FC<{
   return (
     <div className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={onToggle}
         title={`当前模型：${displayLabel}`}
@@ -420,113 +519,106 @@ export const ModelSelectorPopover: React.FC<{
         />
       </button>
 
-      {isOpen && (
-        <div
-          className={cn(
-            POPOVER_SURFACE_CLASS,
-            "absolute bottom-full left-0 mb-2 w-[316px]"
-          )}
-        >
-          {/* Optional search bar when catalog has multiple families */}
-          {models.length >= 5 && (
-            <div className="px-2 pt-1 pb-1.5 mb-1 border-b border-[var(--border-subtle)] flex items-center gap-2">
-              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-              <input
-                ref={searchInputRef}
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                placeholder="筛选模型家族..."
-                className="w-full bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-              />
-            </div>
-          )}
+      <FloatingPopover anchorRef={triggerRef} isOpen={isOpen} width={324}>
+        {/* Optional search bar when catalog has multiple families */}
+        {models.length >= 5 && (
+          <div className="px-2 pt-1 pb-1.5 mb-1 border-b border-[var(--border-subtle)] flex items-center gap-2 shrink-0">
+            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+            <input
+              ref={searchInputRef}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="筛选模型家族..."
+              className="w-full bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            />
+          </div>
+        )}
 
-          <div className="max-h-[330px] overflow-y-auto space-y-2 pr-0.5">
-            {groups.length === 0 ? (
-              <div className="py-6 text-center text-xs text-[var(--text-muted)]">
-                无匹配的模型
-              </div>
-            ) : (
-              groups.map((grp, gIdx) => {
-                const items = visibleModels.filter(
-                  (m) => (m.group || "Models") === grp
-                );
-                return (
-                  <div
-                    key={grp}
-                    className={cn(
-                      gIdx > 0 && "pt-1.5 border-t border-[var(--border-subtle)]"
-                    )}
-                  >
-                    <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] flex items-center justify-between">
-                      <span>{grp}</span>
-                      <span className="opacity-70">{items.length}</span>
-                    </div>
-                    <div className="space-y-0.5">
-                      {items.map((m) => {
-                        const selected = m.id === currentModelId;
-                        const effortBadge =
-                          m.supported_efforts.length > 0
-                            ? `${m.supported_efforts.length} 档思考`
-                            : "自动编排";
-                        return (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() => onSelect(m.id)}
+        <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
+          {groups.length === 0 ? (
+            <div className="py-6 text-center text-xs text-[var(--text-muted)]">
+              无匹配的模型
+            </div>
+          ) : (
+            groups.map((grp, gIdx) => {
+              const items = visibleModels.filter(
+                (m) => (m.group || "Models") === grp
+              );
+              return (
+                <div
+                  key={grp}
+                  className={cn(
+                    gIdx > 0 && "pt-1.5 border-t border-[var(--border-subtle)]"
+                  )}
+                >
+                  <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] flex items-center justify-between">
+                    <span>{grp}</span>
+                    <span className="opacity-70">{items.length}</span>
+                  </div>
+                  <div className="space-y-0.5">
+                    {items.map((m) => {
+                      const selected = m.id === currentModelId;
+                      const effortBadge =
+                        m.supported_efforts.length > 0
+                          ? `${m.supported_efforts.length} 档思考`
+                          : "自动编排";
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => onSelect(m.id)}
+                          className={cn(
+                            "w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer",
+                            selected
+                              ? "bg-blue-500/10 dark:bg-blue-500/15"
+                              : "hover:bg-[var(--bg-hover)]"
+                          )}
+                        >
+                          <div
                             className={cn(
-                              "w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors",
+                              "w-6 h-6 rounded-lg flex items-center justify-center shrink-0 mt-0.5",
                               selected
-                                ? "bg-blue-500/10 dark:bg-blue-500/15"
-                                : "hover:bg-[var(--bg-hover)]"
+                                ? "bg-blue-500/15"
+                                : "bg-zinc-200/70 dark:bg-zinc-800/90"
                             )}
                           >
-                            <div
-                              className={cn(
-                                "w-6 h-6 rounded-lg flex items-center justify-center shrink-0 mt-0.5",
-                                selected
-                                  ? "bg-blue-500/15"
-                                  : "bg-zinc-200/70 dark:bg-zinc-800/90"
-                              )}
-                            >
-                              {renderModelIcon(m.group || "Gemini", "w-3.5 h-3.5")}
-                            </div>
+                            {renderModelIcon(m.group || "Gemini", "w-3.5 h-3.5")}
+                          </div>
 
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className={cn(
-                                    "text-[12.5px] font-medium truncate",
-                                    selected
-                                      ? "text-blue-600 dark:text-blue-400 font-semibold"
-                                      : "text-[var(--text-primary)]"
-                                  )}
-                                >
-                                  {m.label}
-                                </span>
-                                <span className="px-1.5 py-0.2 rounded-md text-[9.5px] font-medium bg-zinc-200/70 dark:bg-zinc-800 text-[var(--text-muted)] shrink-0">
-                                  {effortBadge}
-                                </span>
-                              </div>
-                              <div className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                                {describeModelSubtitle(m)}
-                              </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={cn(
+                                  "text-[12.5px] font-medium truncate",
+                                  selected
+                                    ? "text-blue-600 dark:text-blue-400 font-semibold"
+                                    : "text-[var(--text-primary)]"
+                                )}
+                              >
+                                {m.label}
+                              </span>
+                              <span className="px-1.5 py-0.2 rounded-md text-[9.5px] font-medium bg-zinc-200/70 dark:bg-zinc-800 text-[var(--text-muted)] shrink-0">
+                                {effortBadge}
+                              </span>
                             </div>
+                            <div className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                              {describeModelSubtitle(m)}
+                            </div>
+                          </div>
 
-                            {selected && (
-                              <Check className="w-4 h-4 text-blue-500 shrink-0 mt-1" />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
+                          {selected && (
+                            <Check className="w-4 h-4 text-blue-500 shrink-0 mt-1" />
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
-                );
-              })
-            )}
-          </div>
+                </div>
+              );
+            })
+          )}
         </div>
-      )}
+      </FloatingPopover>
     </div>
   );
 };
@@ -550,6 +642,8 @@ export const EffortSelectorPopover: React.FC<{
   onToggle,
   onSelect,
 }) => {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
   if (supportedEfforts.length === 0) {
     return (
       <span
@@ -572,6 +666,7 @@ export const EffortSelectorPopover: React.FC<{
   return (
     <div className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={onToggle}
         title={`思考强度：${meta.title}`}
@@ -587,88 +682,81 @@ export const EffortSelectorPopover: React.FC<{
         />
       </button>
 
-      {isOpen && (
-        <div
-          className={cn(
-            POPOVER_SURFACE_CLASS,
-            "absolute bottom-full left-0 mb-2 w-[288px]"
-          )}
-        >
-          <div className="px-2.5 py-1.5 flex items-center justify-between gap-2">
-            <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              思考强度 · Reasoning
+      <FloatingPopover anchorRef={triggerRef} isOpen={isOpen} width={292}>
+        <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 shrink-0">
+          <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            思考强度 · Reasoning
+          </span>
+          {modelLabel && (
+            <span className="text-[10.5px] text-[var(--text-muted)] truncate max-w-[130px]">
+              {modelLabel}
             </span>
-            {modelLabel && (
-              <span className="text-[10.5px] text-[var(--text-muted)] truncate max-w-[130px]">
-                {modelLabel}
-              </span>
-            )}
-          </div>
+          )}
+        </div>
 
-          <div className="space-y-0.5">
-            {supportedEfforts.map((eff) => {
-              const info = EFFORT_META[eff] || {
-                pill: eff,
-                title: eff.toUpperCase(),
-                subtitle: "调整单轮思考推理预算",
-                accent: "text-blue-500",
-              };
-              const selected = eff === currentEffort;
-              return (
-                <button
-                  key={eff}
-                  type="button"
-                  onClick={() => onSelect(eff)}
+        <div className="space-y-0.5">
+          {supportedEfforts.map((eff) => {
+            const info = EFFORT_META[eff] || {
+              pill: eff,
+              title: eff.toUpperCase(),
+              subtitle: "调整单轮思考推理预算",
+              accent: "text-blue-500",
+            };
+            const selected = eff === currentEffort;
+            return (
+              <button
+                key={eff}
+                type="button"
+                onClick={() => onSelect(eff)}
+                className={cn(
+                  "w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer",
+                  selected
+                    ? "bg-blue-500/10 dark:bg-blue-500/15"
+                    : "hover:bg-[var(--bg-hover)]"
+                )}
+              >
+                <div
                   className={cn(
-                    "w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors",
+                    "w-6 h-6 rounded-lg flex items-center justify-center shrink-0 mt-0.5",
                     selected
-                      ? "bg-blue-500/10 dark:bg-blue-500/15"
-                      : "hover:bg-[var(--bg-hover)]"
+                      ? "bg-blue-500/15"
+                      : "bg-zinc-200/70 dark:bg-zinc-800/90"
                   )}
                 >
-                  <div
-                    className={cn(
-                      "w-6 h-6 rounded-lg flex items-center justify-center shrink-0 mt-0.5",
-                      selected
-                        ? "bg-blue-500/15"
-                        : "bg-zinc-200/70 dark:bg-zinc-800/90"
-                    )}
-                  >
-                    <ReasoningBarsIcon effort={eff} className={info.accent} />
-                  </div>
+                  <ReasoningBarsIcon effort={eff} className={info.accent} />
+                </div>
 
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={cn(
-                          "text-[12.5px] font-medium",
-                          selected
-                            ? "text-blue-600 dark:text-blue-400 font-semibold"
-                            : "text-[var(--text-primary)]"
-                        )}
-                      >
-                        {info.title}
-                      </span>
-                      {info.badge && (
-                        <span className="px-1.5 py-0.2 rounded-md text-[9.5px] font-medium bg-blue-500/10 text-blue-500">
-                          {info.badge}
-                        </span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={cn(
+                        "text-[12.5px] font-medium",
+                        selected
+                          ? "text-blue-600 dark:text-blue-400 font-semibold"
+                          : "text-[var(--text-primary)]"
                       )}
-                    </div>
-                    <div className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
-                      {info.subtitle}
-                    </div>
+                    >
+                      {info.title}
+                    </span>
+                    {info.badge && (
+                      <span className="px-1.5 py-0.2 rounded-md text-[9.5px] font-medium bg-blue-500/10 text-blue-500">
+                        {info.badge}
+                      </span>
+                    )}
                   </div>
+                  <div className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
+                    {info.subtitle}
+                  </div>
+                </div>
 
-                  {selected && (
-                    <Check className="w-4 h-4 text-blue-500 shrink-0 mt-1" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                {selected && (
+                  <Check className="w-4 h-4 text-blue-500 shrink-0 mt-1" />
+                )}
+              </button>
+            );
+          })}
         </div>
-      )}
+      </FloatingPopover>
     </div>
   );
 };
@@ -692,6 +780,7 @@ export const ModeSelectorPopover: React.FC<{
   onSelectMode,
   onToggleSandbox,
 }) => {
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const activeMeta =
     MODE_OPTIONS.find((m) => m.id === currentMode) || MODE_OPTIONS[0];
   const ActiveIcon = activeMeta.icon;
@@ -699,6 +788,7 @@ export const ModeSelectorPopover: React.FC<{
   return (
     <div className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={onToggle}
         title={`执行模式：${activeMeta.title}`}
@@ -722,107 +812,100 @@ export const ModeSelectorPopover: React.FC<{
         />
       </button>
 
-      {isOpen && (
-        <div
-          className={cn(
-            POPOVER_SURFACE_CLASS,
-            "absolute bottom-full left-0 mb-2 w-[308px]"
-          )}
-        >
-          <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            执行模式 · Agent Mode
-          </div>
+      <FloatingPopover anchorRef={triggerRef} isOpen={isOpen} width={312}>
+        <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] shrink-0">
+          执行模式 · Agent Mode
+        </div>
 
-          <div className="space-y-0.5">
-            {MODE_OPTIONS.map((opt) => {
-              const Icon = opt.icon;
-              const selected = opt.id === currentMode;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onSelectMode(opt.id)}
-                  className={cn(
-                    "w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors",
-                    selected
-                      ? "bg-blue-500/10 dark:bg-blue-500/15"
-                      : "hover:bg-[var(--bg-hover)]"
-                  )}
-                >
-                  <div
-                    className={cn(
-                      "w-6 h-6 rounded-lg flex items-center justify-center shrink-0 mt-0.5",
-                      selected
-                        ? "bg-blue-500/15"
-                        : "bg-zinc-200/70 dark:bg-zinc-800/90"
-                    )}
-                  >
-                    <Icon className={cn("w-3.5 h-3.5", opt.iconColor)} />
-                  </div>
-
-                  <div className="flex-1 min-w-0">
-                    <div
-                      className={cn(
-                        "text-[12.5px] font-medium leading-snug",
-                        selected
-                          ? "text-blue-600 dark:text-blue-400 font-semibold"
-                          : "text-[var(--text-primary)]"
-                      )}
-                    >
-                      {opt.title}
-                    </div>
-                    <div className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
-                      {opt.subtitle}
-                    </div>
-                  </div>
-
-                  {selected && (
-                    <Check className="w-4 h-4 text-blue-500 shrink-0 mt-1" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Codex-style Permissions Footer: OS Terminal Sandbox Switch */}
-          <div className="mt-1.5 pt-1.5 border-t border-[var(--border-subtle)]">
-            <button
-              type="button"
-              onClick={onToggleSandbox}
-              className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors text-left"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                {sandboxEnabled ? (
-                  <Shield className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                ) : (
-                  <ShieldOff className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                )}
-                <div className="min-w-0">
-                  <div className="text-xs font-medium text-[var(--text-primary)]">
-                    终端安全沙盒 (--sandbox)
-                  </div>
-                  <div className="text-[10.5px] text-[var(--text-muted)] truncate">
-                    {sandboxEnabled
-                      ? "已启用工作区写保护与网络隔离"
-                      : "已关闭沙盒限制，命令直接运行"}
-                  </div>
-                </div>
-              </div>
-
-              <span
+        <div className="space-y-0.5">
+          {MODE_OPTIONS.map((opt) => {
+            const Icon = opt.icon;
+            const selected = opt.id === currentMode;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onSelectMode(opt.id)}
                 className={cn(
-                  "w-8 h-4.5 rounded-full p-0.5 transition-colors flex items-center shrink-0",
-                  sandboxEnabled
-                    ? "bg-emerald-500 justify-end"
-                    : "bg-zinc-300 dark:bg-zinc-700 justify-start"
+                  "w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer",
+                  selected
+                    ? "bg-blue-500/10 dark:bg-blue-500/15"
+                    : "hover:bg-[var(--bg-hover)]"
                 )}
               >
-                <span className="w-3.5 h-3.5 rounded-full bg-white shadow-xs" />
-              </span>
-            </button>
-          </div>
+                <div
+                  className={cn(
+                    "w-6 h-6 rounded-lg flex items-center justify-center shrink-0 mt-0.5",
+                    selected
+                      ? "bg-blue-500/15"
+                      : "bg-zinc-200/70 dark:bg-zinc-800/90"
+                  )}
+                >
+                  <Icon className={cn("w-3.5 h-3.5", opt.iconColor)} />
+                </div>
+
+                <div className="flex-1 min-w-0">
+                  <div
+                    className={cn(
+                      "text-[12.5px] font-medium leading-snug",
+                      selected
+                        ? "text-blue-600 dark:text-blue-400 font-semibold"
+                        : "text-[var(--text-primary)]"
+                    )}
+                  >
+                    {opt.title}
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
+                    {opt.subtitle}
+                  </div>
+                </div>
+
+                {selected && (
+                  <Check className="w-4 h-4 text-blue-500 shrink-0 mt-1" />
+                )}
+              </button>
+            );
+          })}
         </div>
-      )}
+
+        {/* Codex-style Permissions Footer: OS Terminal Sandbox Switch */}
+        <div className="mt-1.5 pt-1.5 border-t border-[var(--border-subtle)] shrink-0">
+          <button
+            type="button"
+            onClick={onToggleSandbox}
+            className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              {sandboxEnabled ? (
+                <Shield className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+              ) : (
+                <ShieldOff className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              )}
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-[var(--text-primary)]">
+                  终端安全沙盒 (--sandbox)
+                </div>
+                <div className="text-[10.5px] text-[var(--text-muted)] truncate">
+                  {sandboxEnabled
+                    ? "已启用工作区写保护与网络隔离"
+                    : "已关闭沙盒限制，命令直接运行"}
+                </div>
+              </div>
+            </div>
+
+            <span
+              className={cn(
+                "w-8 h-4.5 rounded-full p-0.5 transition-colors flex items-center shrink-0",
+                sandboxEnabled
+                  ? "bg-emerald-500 justify-end"
+                  : "bg-zinc-300 dark:bg-zinc-700 justify-start"
+              )}
+            >
+              <span className="w-3.5 h-3.5 rounded-full bg-white shadow-xs" />
+            </span>
+          </button>
+        </div>
+      </FloatingPopover>
     </div>
   );
 };

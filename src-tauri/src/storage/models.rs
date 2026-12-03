@@ -166,3 +166,18 @@ pub struct SearchHit {
     pub title: String,
     pub snippet: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SshHostRecord {
+    pub id: String,
+    pub label: String,
+    pub host: String,
+    pub port: u16,
+    pub username: Option<String>,
+    pub identity_file: Option<String>,
+    pub remote_workdir: String,
+    pub extra_args: Option<String>,
+    pub last_connected_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}

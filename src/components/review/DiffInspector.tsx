@@ -18,6 +18,7 @@ import {
   GitPullRequest,
   MessageSquarePlus,
   Minus,
+  PanelRightClose,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -32,6 +33,10 @@ import { useAppStore, type DiffRangeMode } from "@/stores/useAppStore";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { DiffLineDto } from "@/lib/types";
+import {
+  WindowControls,
+  handleWindowHeaderMouseDown,
+} from "@/components/layout/WindowControls";
 import { SubagentsInspector } from "./SubagentsInspector";
 import { FileReferenceInspector } from "./FileReferenceInspector";
 
@@ -59,8 +64,11 @@ function languageExtensionForPath(path: string) {
 export const DiffInspector: React.FC = () => {
   const {
     theme,
+    diffPaneWidth,
+    setDiffPaneWidth,
     rightPaneTab,
     setRightPaneTab,
+    toggleDiffPane,
     threads,
     activeThreadId,
     subagentsByThread,
@@ -242,7 +250,7 @@ export const DiffInspector: React.FC = () => {
         return (
           <div
             key={idx}
-            className="px-3 py-1 bg-blue-500/10 text-blue-500 font-mono-code text-[11px]"
+            className="px-3 py-1 bg-[#eff6ff] dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-mono-code text-[11px] font-medium"
           >
             {ln.content}
           </div>
@@ -258,10 +266,10 @@ export const DiffInspector: React.FC = () => {
           <div
             className={cn(
               "flex px-2 whitespace-pre overflow-x-auto",
-              ln.kind === "del" && "bg-red-500/15 text-red-600 dark:text-red-300"
+              ln.kind === "del" && "bg-[#fee2e2] dark:bg-red-500/15 text-[#b91c1c] dark:text-red-300"
             )}
           >
-            <span className="w-8 shrink-0 text-zinc-400 select-none text-right pr-2">
+            <span className="w-8 shrink-0 text-slate-400 dark:text-zinc-500 select-none text-right pr-2">
               {ln.old_line ?? ""}
             </span>
             <span>{leftText}</span>
@@ -270,10 +278,10 @@ export const DiffInspector: React.FC = () => {
             className={cn(
               "flex px-2 whitespace-pre overflow-x-auto",
               ln.kind === "add" &&
-                "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                "bg-[#dcfce7] dark:bg-emerald-500/15 text-[#047857] dark:text-emerald-300"
             )}
           >
-            <span className="w-8 shrink-0 text-zinc-400 select-none text-right pr-2">
+            <span className="w-8 shrink-0 text-slate-400 dark:text-zinc-500 select-none text-right pr-2">
               {ln.new_line ?? ""}
             </span>
             <span>{rightText}</span>
@@ -287,24 +295,60 @@ export const DiffInspector: React.FC = () => {
     ? subagentsByThread[activeThreadId]?.length || 0
     : 0;
 
+  const handleStartResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = diffPaneWidth;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const onMove = (ev: MouseEvent) => {
+      setDiffPaneWidth(startWidth + (startX - ev.clientX));
+    };
+    const onUp = () => {
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
   return (
-    <aside className="w-[460px] xl:w-[520px] shrink-0 h-full flex flex-col bg-[var(--bg-sidebar)] border-l border-[var(--border-subtle)]">
+    <aside
+      style={{ width: `${diffPaneWidth}px` }}
+      className="relative shrink-0 h-full flex flex-col bg-[var(--bg-sidebar)] border-l border-[var(--border-subtle)]"
+    >
+      {/* Left Drag-Resize Handle with Visible Center Grip */}
+      <div
+        onMouseDown={handleStartResize}
+        onDoubleClick={() => setDiffPaneWidth(480)}
+        title="拖拽调节右侧边栏宽度（双击恢复默认）"
+        className="group/resize absolute top-0 -left-1 w-2 h-full cursor-col-resize hover:bg-blue-500/25 active:bg-blue-500/45 transition-colors z-20 flex items-center justify-center"
+      >
+        <span className="w-1 h-11 rounded-full bg-blue-500/55 group-hover/resize:bg-blue-600 transition-colors" />
+      </div>
       {/* Primary Inspector Switcher: Diff Review vs Referenced File vs Subagents */}
-      <div className="h-10 px-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0 bg-[var(--bg-canvas)]/40">
-        <div className="flex items-center gap-0.5 bg-zinc-200/60 dark:bg-zinc-900 p-0.5 rounded-lg overflow-x-auto">
+      <div
+        data-tauri-drag-region
+        onMouseDown={handleWindowHeaderMouseDown}
+        className="h-[52px] px-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0 bg-[var(--bg-sidebar)] select-none"
+      >
+        <div className="flex items-center gap-0.5 bg-slate-200/75 dark:bg-zinc-900 p-1 rounded-xl overflow-x-auto">
           <button
             onClick={() => setRightPaneTab("diff")}
             className={cn(
-              "inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors shrink-0 cursor-pointer",
+              "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-all shrink-0 cursor-pointer",
               rightPaneTab === "diff"
-                ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs"
-                : "text-zinc-500 hover:text-[var(--text-primary)]"
+                ? "bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 font-bold shadow-xs"
+                : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 font-medium"
             )}
           >
-            <GitCompare className="w-3.5 h-3.5 text-blue-500" />
+            <GitCompare className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
             代码审查
             {(gitStatus?.changed_files.length || 0) > 0 && (
-              <span className="px-1.5 rounded-full text-[10px] font-mono-code bg-blue-500/15 text-blue-500">
+              <span className="px-1.5 rounded-full text-[10.5px] font-mono-code font-bold bg-blue-500/15 text-blue-600 dark:text-blue-400">
                 {gitStatus?.changed_files.length}
               </span>
             )}
@@ -313,16 +357,16 @@ export const DiffInspector: React.FC = () => {
           <button
             onClick={() => setRightPaneTab("file")}
             className={cn(
-              "inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors shrink-0 cursor-pointer",
+              "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-all shrink-0 cursor-pointer",
               rightPaneTab === "file"
-                ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs"
-                : "text-zinc-500 hover:text-[var(--text-primary)]"
+                ? "bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 font-bold shadow-xs"
+                : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 font-medium"
             )}
           >
             <FileCode2 className="w-3.5 h-3.5 text-sky-500" />
             文件详情
             {inspectedFile && (
-              <span className="max-w-[84px] truncate text-[10px] font-mono-code text-sky-500">
+              <span className="max-w-[88px] truncate text-[10.5px] font-mono-code text-slate-500 dark:text-sky-400">
                 {inspectedFile.targetPath.split(/[\\/]/).pop()}
               </span>
             )}
@@ -331,20 +375,31 @@ export const DiffInspector: React.FC = () => {
           <button
             onClick={() => setRightPaneTab("subagents")}
             className={cn(
-              "inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors shrink-0 cursor-pointer",
+              "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-all shrink-0 cursor-pointer",
               rightPaneTab === "subagents"
-                ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs"
-                : "text-zinc-500 hover:text-[var(--text-primary)]"
+                ? "bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 font-bold shadow-xs"
+                : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 font-medium"
             )}
           >
-            <Bot className="w-3.5 h-3.5 text-purple-500" />
+            <Bot className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
             子智能体
             {subagentCount > 0 && (
-              <span className="px-1.5 rounded-full text-[10px] font-mono-code bg-purple-500 text-white">
+              <span className="px-1.5 rounded-full text-[10.5px] font-mono-code font-bold bg-purple-600 text-white">
                 {subagentCount}
               </span>
             )}
           </button>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            onClick={() => toggleDiffPane(false)}
+            title="收起右侧边栏 (Cmd/Ctrl+Shift+D)"
+            className="p-1.5 rounded-lg text-slate-600 dark:text-zinc-400 bg-slate-200/70 dark:bg-zinc-800/70 hover:bg-slate-300/70 dark:hover:bg-zinc-700 hover:text-[var(--text-primary)] shrink-0 cursor-pointer transition-colors"
+          >
+            <PanelRightClose className="w-4 h-4" />
+          </button>
+          <WindowControls />
         </div>
       </div>
 
@@ -356,7 +411,7 @@ export const DiffInspector: React.FC = () => {
         <>
           {/* Range Tabs Header */}
           <div className="h-11 px-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-1 bg-zinc-200/60 dark:bg-zinc-900 p-0.5 rounded-lg">
+        <div className="flex items-center gap-1.5">
           {(
             [
               ["unstaged", "Unstaged"],
@@ -369,10 +424,10 @@ export const DiffInspector: React.FC = () => {
               key={mode}
               onClick={() => setDiffMode(mode)}
               className={cn(
-                "px-2 py-1 rounded-md text-[11px] font-medium transition-colors",
+                "px-2.5 py-1 rounded-lg text-[11.5px] transition-all cursor-pointer border",
                 diffMode === mode
-                  ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs"
-                  : "text-zinc-500 hover:text-[var(--text-primary)]"
+                  ? "bg-white dark:bg-zinc-800 border-slate-300/85 dark:border-zinc-700 text-slate-900 dark:text-zinc-100 font-bold shadow-2xs"
+                  : "bg-slate-200/55 dark:bg-zinc-900/80 border-transparent text-slate-500 dark:text-zinc-400 hover:bg-slate-200/90 dark:hover:bg-zinc-800 hover:text-slate-800 dark:hover:text-zinc-200 font-medium"
               )}
             >
               {label}
@@ -383,26 +438,28 @@ export const DiffInspector: React.FC = () => {
         <button
           onClick={() => refreshGitAndDiff()}
           title="刷新 Git 状态与 Diff"
-          className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-200/70 dark:hover:bg-zinc-800"
+          className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:hover:bg-zinc-800 hover:text-[var(--text-primary)] cursor-pointer transition-colors"
         >
           <RefreshCw className="w-3.5 h-3.5" />
         </button>
       </div>
 
       {/* Changed File Tree */}
-      <div className="max-h-44 overflow-y-auto border-b border-[var(--border-subtle)] px-2 py-1.5 space-y-0.5 shrink-0">
-        <div className="px-1.5 pb-1 flex items-center justify-between text-[11px] text-zinc-400">
-          <span>变更文件 ({gitStatus?.changed_files.length || 0})</span>
-          <div className="flex items-center gap-2">
+      <div className="max-h-48 overflow-y-auto border-b border-[var(--border-subtle)] px-2.5 py-2 space-y-0.5 shrink-0">
+        <div className="px-1.5 pb-1.5 flex items-center justify-between text-[11.5px]">
+          <span className="font-semibold text-slate-500 dark:text-zinc-400">
+            变更文件 ({gitStatus?.changed_files.length || 0})
+          </span>
+          <div className="flex items-center gap-2.5 font-semibold">
             <button
               onClick={() => handleStage([])}
-              className="hover:text-emerald-500 transition-colors"
+              className="text-emerald-600 dark:text-emerald-400 hover:underline transition-colors cursor-pointer"
             >
               Stage All
             </button>
             <button
               onClick={() => handleUnstage([])}
-              className="hover:text-amber-500 transition-colors"
+              className="text-emerald-600 dark:text-emerald-400 hover:text-amber-600 dark:hover:text-amber-400 hover:underline transition-colors cursor-pointer"
             >
               Unstage All
             </button>
@@ -410,7 +467,7 @@ export const DiffInspector: React.FC = () => {
         </div>
 
         {(gitStatus?.changed_files || []).length === 0 ? (
-          <div className="py-3 text-center text-xs text-zinc-400">
+          <div className="py-3 text-center text-xs text-slate-400 dark:text-zinc-500">
             工作区干净，暂无未提交改动
           </div>
         ) : (
@@ -422,20 +479,20 @@ export const DiffInspector: React.FC = () => {
                 key={`${file.path}-${file.staged}`}
                 onClick={() => setSelectedDiffFile(file.path)}
                 className={cn(
-                  "group flex items-center justify-between gap-2 px-2 py-1 rounded-md text-xs cursor-pointer",
+                  "group flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors",
                   selected
-                    ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium"
-                    : "text-[var(--text-secondary)] hover:bg-zinc-200/50 dark:hover:bg-zinc-800/60"
+                    ? "bg-blue-500/[0.11] dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 font-semibold"
+                    : "text-slate-700 dark:text-zinc-300 hover:bg-slate-200/60 dark:hover:bg-zinc-800/60"
                 )}
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <span
                     className={cn(
-                      "w-4 text-center font-mono-code text-[10px] font-bold rounded",
+                      "w-4 text-center font-mono-code text-[10.5px] font-bold rounded",
                       file.status === "A" || file.status === "U"
-                        ? "text-emerald-500"
+                        ? "text-emerald-600 dark:text-emerald-400"
                         : file.status === "D"
-                        ? "text-red-500"
+                        ? "text-red-600 dark:text-red-400"
                         : "text-amber-500"
                     )}
                   >
@@ -445,17 +502,17 @@ export const DiffInspector: React.FC = () => {
                     {file.path}
                   </span>
                   {file.staged && (
-                    <span className="text-[9px] px-1 rounded bg-emerald-500/15 text-emerald-500">
+                    <span className="text-[9.5px] px-1.5 py-0.2 rounded-full bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-semibold">
                       staged
                     </span>
                   )}
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
-                  <span className="font-mono-code text-[10px] text-emerald-500 group-hover:hidden">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="font-mono-code text-[10.5px] font-bold text-emerald-600 dark:text-emerald-400 group-hover:hidden">
                     +{file.additions}
                   </span>
-                  <span className="font-mono-code text-[10px] text-red-500 group-hover:hidden">
+                  <span className="font-mono-code text-[10.5px] font-bold text-red-600 dark:text-red-400 group-hover:hidden">
                     -{file.deletions}
                   </span>
 
@@ -497,8 +554,8 @@ export const DiffInspector: React.FC = () => {
 
       {/* Selected File Toolbar (Unified / Split / Quick Inline Edit) */}
       {currentFileDiff && (
-        <div className="px-3 py-1.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 bg-[var(--bg-canvas)]/50 shrink-0">
-          <span className="font-mono-code text-xs truncate text-[var(--text-primary)]">
+        <div className="px-3 py-2 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 bg-white dark:bg-[var(--bg-canvas)]/70 shrink-0">
+          <span className="font-mono-code text-xs font-bold truncate text-[var(--text-primary)]">
             {currentFileDiff.path}
           </span>
 
@@ -507,10 +564,10 @@ export const DiffInspector: React.FC = () => {
               onClick={() => setDiffViewStyle("unified")}
               title="Unified 视图"
               className={cn(
-                "p-1 rounded text-xs",
+                "p-1 rounded-md text-xs cursor-pointer transition-colors",
                 diffViewStyle === "unified"
-                  ? "bg-blue-500/15 text-blue-500"
-                  : "text-zinc-400 hover:text-[var(--text-primary)]"
+                  ? "bg-blue-500/15 text-blue-600 dark:text-blue-400"
+                  : "text-slate-400 hover:text-[var(--text-primary)]"
               )}
             >
               <Rows2 className="w-3.5 h-3.5" />
@@ -519,10 +576,10 @@ export const DiffInspector: React.FC = () => {
               onClick={() => setDiffViewStyle("split")}
               title="Split 双栏对比视图"
               className={cn(
-                "p-1 rounded text-xs",
+                "p-1 rounded-md text-xs cursor-pointer transition-colors",
                 diffViewStyle === "split"
-                  ? "bg-blue-500/15 text-blue-500"
-                  : "text-zinc-400 hover:text-[var(--text-primary)]"
+                  ? "bg-blue-500/15 text-blue-600 dark:text-blue-400"
+                  : "text-slate-400 hover:text-[var(--text-primary)]"
               )}
             >
               <Columns2 className="w-3.5 h-3.5" />
@@ -531,10 +588,10 @@ export const DiffInspector: React.FC = () => {
               onClick={() => setDiffViewStyle("quick_edit")}
               title="内联快速编辑模式 (无需切出外部 IDE 即可顺手修改保存)"
               className={cn(
-                "inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition-colors",
+                "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer border",
                 diffViewStyle === "quick_edit"
-                  ? "bg-blue-600 text-white"
-                  : "bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500 hover:text-[var(--text-primary)]"
+                  ? "bg-blue-600 border-blue-600 text-white"
+                  : "bg-blue-50 dark:bg-blue-500/15 border-blue-200/80 dark:border-blue-500/25 text-blue-600 dark:text-blue-400 hover:bg-blue-100/80"
               )}
             >
               <Edit3 className="w-3 h-3" />
@@ -544,7 +601,7 @@ export const DiffInspector: React.FC = () => {
             {diffViewStyle === "quick_edit" && editorDirty && (
               <button
                 onClick={handleSaveInlineEdit}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white"
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
               >
                 <Save className="w-3 h-3" />
                 Save
@@ -585,13 +642,13 @@ export const DiffInspector: React.FC = () => {
         ) : diffViewStyle === "split" ? (
           <div>{renderSplitRows(currentFileDiff.lines)}</div>
         ) : (
-          <div className="divide-y divide-zinc-100/5">
+          <div className="divide-y divide-slate-100/60 dark:divide-zinc-100/5">
             {currentFileDiff.lines.map((ln, idx) => {
               if (ln.kind === "hunk") {
                 return (
                   <div
                     key={idx}
-                    className="px-3 py-1 bg-blue-500/10 text-blue-500 font-mono-code text-[11px]"
+                    className="px-3 py-1 bg-[#eff6ff] dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-mono-code text-[11px] font-medium"
                   >
                     {ln.content}
                   </div>
@@ -615,25 +672,25 @@ export const DiffInspector: React.FC = () => {
                     className={cn(
                       "group flex items-start font-mono-code text-[11.5px] leading-5 px-2",
                       ln.kind === "add" &&
-                        "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+                        "bg-[#dcfce7] dark:bg-emerald-500/15 text-[#047857] dark:text-emerald-300",
                       ln.kind === "del" &&
-                        "bg-red-500/12 text-red-600 dark:text-red-300"
+                        "bg-[#fee2e2] dark:bg-red-500/15 text-[#b91c1c] dark:text-red-300"
                     )}
                   >
                     <button
                       onClick={() => setCommentingLine({ side, line: lineNo })}
                       title="在此行添加 Review 批注"
-                      className="opacity-0 group-hover:opacity-100 w-4 h-5 flex items-center justify-center text-blue-500 shrink-0"
+                      className="opacity-0 group-hover:opacity-100 w-4 h-5 flex items-center justify-center text-blue-500 shrink-0 cursor-pointer"
                     >
                       <MessageSquarePlus className="w-3 h-3" />
                     </button>
-                    <span className="w-8 shrink-0 text-right pr-2 text-zinc-400 select-none">
+                    <span className="w-8 shrink-0 text-right pr-2 text-slate-400 dark:text-zinc-500 select-none">
                       {ln.old_line ?? ""}
                     </span>
-                    <span className="w-8 shrink-0 text-right pr-2 text-zinc-400 select-none">
+                    <span className="w-8 shrink-0 text-right pr-2 text-slate-400 dark:text-zinc-500 select-none">
                       {ln.new_line ?? ""}
                     </span>
-                    <span className="w-4 shrink-0 select-none opacity-60">
+                    <span className="w-4 shrink-0 select-none font-bold opacity-80">
                       {ln.kind === "add" ? "+" : ln.kind === "del" ? "-" : " "}
                     </span>
                     <span className="whitespace-pre-wrap break-all flex-1">
@@ -645,20 +702,20 @@ export const DiffInspector: React.FC = () => {
                   {lineComments.map((c) => (
                     <div
                       key={c.id}
-                      className="mx-4 my-1.5 p-2.5 rounded-lg bg-blue-500/10 border border-blue-500/25 text-xs flex items-start justify-between gap-2"
+                      className="mx-3.5 my-2 p-3 rounded-xl bg-[#f0f7ff] dark:bg-blue-500/10 border border-blue-200 dark:border-blue-500/25 text-xs flex items-start justify-between gap-2 shadow-2xs"
                     >
-                      <div className="space-y-0.5">
-                        <div className="text-[10px] font-semibold text-blue-500 uppercase">
+                      <div className="space-y-1">
+                        <div className="text-[10.5px] font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wide">
                           Review Note ({c.status})
                         </div>
-                        <div className="text-[var(--text-primary)]">{c.body}</div>
+                        <div className="text-[var(--text-primary)] leading-relaxed">{c.body}</div>
                       </div>
                       <button
                         onClick={async () => {
                           await api.deleteReviewComment(c.id);
                           if (activeThreadId) await refreshReviewComments(activeThreadId);
                         }}
-                        className="text-zinc-400 hover:text-red-500"
+                        className="text-slate-400 hover:text-red-500 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -723,28 +780,29 @@ export const DiffInspector: React.FC = () => {
 
       {/* Git Commit / Push / Create PR Footer */}
       {gitStatus?.is_git_repo && (
-        <div className="p-2.5 border-t border-[var(--border-subtle)] space-y-2 shrink-0 bg-[var(--bg-sidebar)]">
-          <div className="flex items-center gap-1.5">
+        <div className="p-3 border-t border-[var(--border-subtle)] space-y-2.5 shrink-0 bg-[var(--bg-sidebar)]">
+          <div className="flex items-center gap-2">
             <input
               value={commitMsg}
               onChange={(e) => setCommitMsg(e.target.value)}
               placeholder="Commit message..."
-              className="flex-1 px-2.5 py-1.5 rounded-lg text-xs bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-blue-500 select-text"
+              className="flex-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-zinc-900 border border-slate-300/85 dark:border-zinc-700 text-[var(--text-primary)] placeholder:text-slate-400 focus:outline-none focus:border-blue-500 shadow-2xs select-text"
             />
             <button
               onClick={handleGenerateCommitMsg}
               title="智能生成 Commit Message"
-              className="p-1.5 rounded-lg bg-zinc-200/70 dark:bg-zinc-800 text-amber-500 hover:bg-zinc-300/70 dark:hover:bg-zinc-700"
+              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-[#fef3c7] dark:bg-amber-500/15 hover:bg-amber-200/85 dark:hover:bg-amber-500/25 border border-amber-300/70 dark:border-amber-500/25 text-amber-700 dark:text-amber-300 text-xs font-bold shrink-0 cursor-pointer transition-colors"
             >
               <Sparkles className="w-3.5 h-3.5" />
+              <span>AI</span>
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-3 gap-2">
             <button
               disabled={gitBusy}
               onClick={() => handleCommit(false)}
-              className="inline-flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs font-medium bg-zinc-200/80 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 text-[var(--text-primary)]"
+              className="inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold bg-slate-200/85 dark:bg-zinc-800 hover:bg-slate-300/80 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-100 cursor-pointer transition-colors"
             >
               <GitCommitHorizontal className="w-3.5 h-3.5" />
               Commit
@@ -752,7 +810,7 @@ export const DiffInspector: React.FC = () => {
             <button
               disabled={gitBusy}
               onClick={() => handleCommit(true)}
-              className="inline-flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white"
+              className="inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-xs cursor-pointer transition-colors"
             >
               <UploadCloud className="w-3.5 h-3.5" />
               Commit & Push
@@ -763,7 +821,7 @@ export const DiffInspector: React.FC = () => {
                 setPrTitle(activeThread?.title || commitMsg || "feat: update");
                 setPrModalOpen(!prModalOpen);
               }}
-              className="inline-flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs font-medium bg-emerald-600/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600/25"
+              className="inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold bg-emerald-100/95 dark:bg-emerald-500/15 hover:bg-emerald-200/85 dark:hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-500/25 cursor-pointer transition-colors"
             >
               <GitPullRequest className="w-3.5 h-3.5" />
               Create PR

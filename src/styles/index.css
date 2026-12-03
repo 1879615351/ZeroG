@@ -1,38 +1,47 @@
 @import "tailwindcss";
 @import "@xterm/xterm/css/xterm.css";
 
+/* Bind Tailwind v4 `dark:*` utilities to ZeroG's `.dark` theme class instead of OS media query */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @layer base {
   :root {
     color-scheme: light;
     --bg-canvas: #ffffff;
-    --bg-sidebar: #f7f7f8;
-    --bg-elevated: #f1f1f4;
+    --bg-sidebar: #f6f7f9;
+    --bg-elevated: #ffffff;
+    --bg-subtle: #f1f5f9;
     --bg-popover: #ffffff;
-    --bg-hover: rgba(0, 0, 0, 0.045);
-    --border-subtle: #e4e4e7;
-    --border-popover: rgba(0, 0, 0, 0.08);
-    --text-primary: #18181b;
-    --text-secondary: #52525b;
-    --text-muted: #71717a;
+    --bg-code-block: #f6f8fa;
+    --bg-hover: rgba(15, 23, 42, 0.045);
+    --border-subtle: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --border-popover: rgba(15, 23, 42, 0.1);
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
   }
 
   .dark {
     color-scheme: dark;
-    --bg-canvas: #0c0c0e;
-    --bg-sidebar: #121215;
-    --bg-elevated: #18181c;
-    --bg-popover: #1e1e24;
-    --bg-hover: rgba(255, 255, 255, 0.05);
-    --border-subtle: #242429;
-    --border-popover: rgba(255, 255, 255, 0.1);
-    --text-primary: #f4f4f5;
-    --text-secondary: #a1a1aa;
-    --text-muted: #71717a;
+    --bg-canvas: #0b0d11;
+    --bg-sidebar: #111319;
+    --bg-elevated: #161922;
+    --bg-subtle: #1e222d;
+    --bg-popover: #1a1d27;
+    --bg-code-block: #0f1218;
+    --bg-hover: rgba(255, 255, 255, 0.055);
+    --border-subtle: #232733;
+    --border-strong: #334155;
+    --border-popover: rgba(255, 255, 255, 0.11);
+    --text-primary: #f8fafc;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(113, 113, 122, 0.35) transparent;
+    scrollbar-color: rgba(113, 113, 122, 0.32) transparent;
   }
 
   *::-webkit-scrollbar {
@@ -43,7 +52,7 @@
     background: transparent;
   }
   *::-webkit-scrollbar-thumb {
-    background-color: rgba(113, 113, 122, 0.35);
+    background-color: rgba(113, 113, 122, 0.32);
     border-radius: 9999px;
   }
 }
@@ -66,4 +75,151 @@
 
 .animate-codex-popover {
   animation: codex-popover-in 0.13s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Codex Desktop–grade GitHub-Flavored Markdown Typography (.markdown-body)   */
+/* -------------------------------------------------------------------------- */
+
+.markdown-body {
+  color: var(--text-primary);
+  font-size: 13.5px;
+  line-height: 1.68;
+  word-wrap: break-word;
+}
+
+.markdown-body > *:first-child {
+  margin-top: 0 !important;
+}
+
+.markdown-body > *:last-child {
+  margin-bottom: 0 !important;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4 {
+  color: var(--text-primary);
+  font-weight: 650;
+  line-height: 1.35;
+  margin-top: 1.15em;
+  margin-bottom: 0.45em;
+}
+
+.markdown-body h1 {
+  font-size: 1.28em;
+  padding-bottom: 0.28em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.markdown-body h2 {
+  font-size: 1.14em;
+  padding-bottom: 0.22em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.markdown-body h3 {
+  font-size: 1.04em;
+}
+
+.markdown-body h4 {
+  font-size: 0.96em;
+  color: var(--text-secondary);
+}
+
+.markdown-body p {
+  margin-top: 0.55em;
+  margin-bottom: 0.55em;
+}
+
+.markdown-body strong {
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.markdown-body em {
+  font-style: italic;
+}
+
+.markdown-body del {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  margin-top: 0.45em;
+  margin-bottom: 0.6em;
+  padding-left: 1.45em;
+}
+
+.markdown-body ul {
+  list-style-type: disc;
+}
+
+.markdown-body ul ul {
+  list-style-type: circle;
+  margin-top: 0.2em;
+  margin-bottom: 0.2em;
+}
+
+.markdown-body ol {
+  list-style-type: decimal;
+}
+
+.markdown-body li {
+  margin-top: 0.22em;
+  margin-bottom: 0.22em;
+}
+
+.markdown-body li > p {
+  margin-top: 0.2em;
+  margin-bottom: 0.2em;
+}
+
+.markdown-body li input[type="checkbox"] {
+  margin-right: 0.45em;
+  vertical-align: middle;
+}
+
+.markdown-body blockquote {
+  margin: 0.7em 0;
+  padding: 0.45em 0.9em;
+  border-left: 3px solid #3b82f6;
+  background: rgba(59, 130, 246, 0.055);
+  border-radius: 0 0.5rem 0.5rem 0;
+  color: var(--text-secondary);
+}
+
+.markdown-body hr {
+  margin: 1em 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.markdown-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75em 0;
+  font-size: 12.5px;
+  display: block;
+  overflow-x: auto;
+}
+
+.markdown-body th,
+.markdown-body td {
+  border: 1px solid var(--border-subtle);
+  padding: 6px 11px;
+  text-align: left;
+}
+
+.markdown-body th {
+  background: var(--bg-elevated);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.markdown-body tr:nth-child(even) td {
+  background: rgba(128, 128, 128, 0.03);
 }

@@ -4,6 +4,7 @@ import {
   Blocks,
   BookOpen,
   CheckCircle2,
+  PanelLeftOpen,
   Plus,
   Puzzle,
   RefreshCw,
@@ -16,13 +17,25 @@ import {
 import { useAppStore } from "@/stores/useAppStore";
 import { api } from "@/lib/api";
 import { cn, formatBytes } from "@/lib/utils";
+import {
+  WindowControls,
+  handleWindowHeaderMouseDown,
+} from "@/components/layout/WindowControls";
+import { MarkdownRenderer } from "@/components/common/MarkdownRenderer";
 import type { CustomizationsSnapshot, SkillItem } from "@/lib/types";
 
 type ExtTab = "skills" | "rules" | "plugins" | "mcp" | "hooks";
 
 export const ExtensionsCenter: React.FC = () => {
-  const { threads, activeThreadId, projects, activeProjectId, showToast } =
-    useAppStore();
+  const {
+    sidebarOpen,
+    toggleSidebar,
+    threads,
+    activeThreadId,
+    projects,
+    activeProjectId,
+    showToast,
+  } = useAppStore();
 
   const activeThread = threads.find((t) => t.id === activeThreadId);
   const activeProject = projects.find((p) => p.id === activeProjectId);
@@ -31,6 +44,7 @@ export const ExtensionsCenter: React.FC = () => {
   const [tab, setTab] = useState<ExtTab>("skills");
   const [snapshot, setSnapshot] = useState<CustomizationsSnapshot | null>(null);
   const [selectedSkill, setSelectedSkill] = useState<SkillItem | null>(null);
+  const [showRawSkillSource, setShowRawSkillSource] = useState(false);
 
   // Skill creator / editor state
   const [editingSkill, setEditingSkill] = useState(false);
@@ -109,8 +123,21 @@ export const ExtensionsCenter: React.FC = () => {
 
   return (
     <div className="flex-1 h-full flex flex-col bg-[var(--bg-canvas)] overflow-hidden">
-      <header className="h-12 px-5 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
+      <header
+        data-tauri-drag-region
+        onMouseDown={handleWindowHeaderMouseDown}
+        className="h-[52px] px-5 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0 select-none"
+      >
         <div className="flex items-center gap-3">
+          {!sidebarOpen && (
+            <button
+              onClick={() => toggleSidebar(true)}
+              title="展开左侧边栏 (Cmd/Ctrl+B)"
+              className="p-1.5 rounded-lg bg-blue-500/12 text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 shrink-0 cursor-pointer"
+            >
+              <PanelLeftOpen className="w-4 h-4" />
+            </button>
+          )}
           <Blocks className="w-4 h-4 text-emerald-500" />
           <h1 className="text-sm font-semibold text-[var(--text-primary)]">
             Antigravity Customizations
@@ -141,12 +168,15 @@ export const ExtensionsCenter: React.FC = () => {
           </div>
         </div>
 
-        <button
-          onClick={loadSnapshot}
-          className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            onClick={loadSnapshot}
+            className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+          </button>
+          <WindowControls />
+        </div>
       </header>
 
       <div className="flex-1 overflow-y-auto p-6 select-text">
@@ -246,25 +276,45 @@ export const ExtensionsCenter: React.FC = () => {
                           {selectedSkill.skill_md_path}
                         </p>
                       </div>
-                      {selectedSkill.scope !== "builtin" && (
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
-                          onClick={() => {
-                            setSkillScope(
-                              selectedSkill.scope === "workspace" ? "workspace" : "global"
-                            );
-                            setSkillSlug(selectedSkill.name);
-                            setSkillBody(selectedSkill.content);
-                            setEditingSkill(true);
-                          }}
-                          className="px-2.5 py-1 rounded-lg text-xs bg-zinc-200 dark:bg-zinc-800"
+                          onClick={() => setShowRawSkillSource((v) => !v)}
+                          className="px-2.5 py-1 rounded-lg text-xs bg-zinc-200/70 dark:bg-zinc-800 text-[var(--text-primary)] cursor-pointer"
                         >
-                          编辑内容
+                          {showRawSkillSource ? "渲染预览" : "查看源码"}
                         </button>
-                      )}
+                        {selectedSkill.scope !== "builtin" && (
+                          <button
+                            onClick={() => {
+                              setSkillScope(
+                                selectedSkill.scope === "workspace" ? "workspace" : "global"
+                              );
+                              setSkillSlug(selectedSkill.name);
+                              setSkillBody(selectedSkill.content);
+                              setEditingSkill(true);
+                            }}
+                            className="px-2.5 py-1 rounded-lg text-xs bg-blue-600 text-white cursor-pointer"
+                          >
+                            编辑内容
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <pre className="text-xs font-mono-code whitespace-pre-wrap text-[var(--text-secondary)] max-h-[58vh] overflow-y-auto">
-                      {selectedSkill.content}
-                    </pre>
+                    {showRawSkillSource ? (
+                      <pre className="p-3 rounded-xl bg-[var(--bg-code-block)] border border-[var(--border-subtle)] text-xs font-mono-code whitespace-pre-wrap text-[var(--text-primary)] max-h-[58vh] overflow-y-auto">
+                        {selectedSkill.content}
+                      </pre>
+                    ) : (
+                      <div className="max-h-[58vh] overflow-y-auto pr-1">
+                        <MarkdownRenderer
+                          content={selectedSkill.content.replace(
+                            /^---[\s\S]*?\n---\n*/,
+                            ""
+                          )}
+                          className="text-[13px] leading-relaxed"
+                        />
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="py-16 text-center text-xs text-zinc-400">
@@ -337,9 +387,12 @@ export const ExtensionsCenter: React.FC = () => {
                         )}
                       </div>
                     </div>
-                    <pre className="p-2.5 rounded-lg bg-[var(--bg-canvas)] text-[11px] font-mono-code text-zinc-500 whitespace-pre-wrap max-h-36 overflow-y-auto">
-                      {r.content_preview}
-                    </pre>
+                    <div className="p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] max-h-44 overflow-y-auto">
+                      <MarkdownRenderer
+                        content={r.content_preview}
+                        className="text-xs leading-relaxed"
+                      />
+                    </div>
                   </div>
                 ))
               )}

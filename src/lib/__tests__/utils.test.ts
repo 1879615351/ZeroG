@@ -6,6 +6,7 @@ import {
   parseFileReference,
   stripAnsi,
 } from "../utils";
+import { useAppStore } from "../../stores/useAppStore";
 
 describe("ZeroG frontend utilities", () => {
   it("strips ANSI terminal escape codes cleanly for Ask Agent to Fix", () => {
@@ -55,5 +56,52 @@ describe("ZeroG frontend utilities", () => {
     expect(isLikelyInlineFileRef("req.method_id")).toBe(false);
     expect(isLikelyInlineFileRef("1.5.20")).toBe(false);
     expect(isLikelyInlineFileRef("fn main() {}")).toBe(false);
+  });
+
+  it("defaults to light theme and supports collapsing/expanding both sidebars", () => {
+    const initial = useAppStore.getState();
+    expect(initial.theme).toBe("light");
+    expect(initial.sidebarOpen).toBe(true);
+    expect(initial.diffPaneOpen).toBe(true);
+
+    initial.toggleSidebar(false);
+    expect(useAppStore.getState().sidebarOpen).toBe(false);
+    initial.toggleSidebar();
+    expect(useAppStore.getState().sidebarOpen).toBe(true);
+
+    initial.toggleDiffPane(false);
+    expect(useAppStore.getState().diffPaneOpen).toBe(false);
+    initial.toggleDiffPane(true);
+    expect(useAppStore.getState().diffPaneOpen).toBe(true);
+  });
+
+  it("clamps resizable sidebar widths and preserves per-thread Composer drafts across view switches", () => {
+    const store = useAppStore.getState();
+
+    store.setSidebarWidth(120);
+    expect(useAppStore.getState().sidebarWidth).toBe(210);
+    store.setSidebarWidth(340);
+    expect(useAppStore.getState().sidebarWidth).toBe(340);
+
+    store.setDiffPaneWidth(980);
+    expect(useAppStore.getState().diffPaneWidth).toBe(840);
+    store.setDiffPaneWidth(520);
+    expect(useAppStore.getState().diffPaneWidth).toBe(520);
+
+    // Draft survives switching centerView (e.g. thread -> files -> thread)
+    store.setComposerDraft("thread-alpha", {
+      text: "重构 SSH 远程连接模块",
+      attachments: [{ kind: "file", label: "mod.rs", path: "/repo/mod.rs" }],
+    });
+    store.setCenterView("files");
+    store.setCenterView("thread");
+
+    expect(useAppStore.getState().composerDraftsByThread["thread-alpha"]).toEqual({
+      text: "重构 SSH 远程连接模块",
+      attachments: [{ kind: "file", label: "mod.rs", path: "/repo/mod.rs" }],
+    });
+
+    store.clearComposerDraft("thread-alpha");
+    expect(useAppStore.getState().composerDraftsByThread["thread-alpha"]).toBeUndefined();
   });
 });

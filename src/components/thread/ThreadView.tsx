@@ -2,16 +2,22 @@ import React, { useState } from "react";
 import {
   ArrowLeftRight,
   Bot,
+  BrainCircuit,
   Code2,
+  Download,
   ExternalLink,
   FolderOpen,
   FolderTree,
   GitBranch,
   GitCompare,
   Laptop,
+  Loader2,
   LogIn,
-  PanelLeft,
-  PanelRight,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  Server,
   Terminal as TerminalIcon,
   TriangleAlert,
 } from "lucide-react";
@@ -19,6 +25,10 @@ import { useAppStore } from "@/stores/useAppStore";
 import { api } from "@/lib/api";
 import { Timeline } from "./Timeline";
 import { Composer } from "./Composer";
+import {
+  WindowControls,
+  handleWindowHeaderMouseDown,
+} from "@/components/layout/WindowControls";
 import { cn } from "@/lib/utils";
 
 export const ThreadView: React.FC = () => {
@@ -39,7 +49,11 @@ export const ThreadView: React.FC = () => {
     toggleDiffPane,
     setRightPaneTab,
     setCenterView,
+    setSettingsOpen,
     setAccountModalOpen,
+    setSshModalOpen,
+    connectSshTerminal,
+    sshHosts,
     toggleTerminal,
     updateThreadMeta,
     selectThread,
@@ -54,6 +68,27 @@ export const ThreadView: React.FC = () => {
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const [handoffBusy, setHandoffBusy] = useState(false);
+  const [memorySummarizing, setMemorySummarizing] = useState(false);
+
+  const handleQuickSummarizeMemory = async () => {
+    if (!activeThread || memorySummarizing) return;
+    setMemorySummarizing(true);
+    try {
+      await api.summarizeGlobalMemory({
+        thread_id: activeThread.id,
+        apply_immediately: true,
+      });
+      showToast(
+        "Agent 已从当前会话提炼长期偏好并更新至全局长期记忆 (GEMINI.md)",
+        "success"
+      );
+    } catch (e) {
+      showToast(`提炼全局记忆失败: ${String(e)}`, "error");
+      setSettingsOpen(true, "memory");
+    } finally {
+      setMemorySummarizing(false);
+    }
+  };
 
   const startEditTitle = () => {
     if (!activeThread) return;
@@ -90,27 +125,53 @@ export const ThreadView: React.FC = () => {
   };
 
   const availableEditors = (cliEnv?.editors || []).filter((e) => e.available);
+  const isSshThread =
+    activeThread?.env_type === "ssh" ||
+    Boolean(activeProject?.root_path.startsWith("ssh://")) ||
+    Boolean(activeThread?.cwd?.startsWith("ssh://"));
+  const activeSshHostId =
+    (activeProject?.settings_json?.sshHostId as string | undefined) ||
+    (activeThread?.cwd?.startsWith("ssh://")
+      ? activeThread.cwd.slice("ssh://".length).split("/")[0]
+      : null);
+  const activeSshHost = activeSshHostId
+    ? sshHosts.find((h) => h.id === activeSshHostId) || null
+    : null;
 
   return (
     <div className="flex-1 min-w-[420px] h-full flex flex-col bg-[var(--bg-canvas)]">
-      {/* Top Thread Header */}
-      <header className="h-12 px-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* Top Thread Header (also acts as frameless window drag bar) */}
+      <header
+        data-tauri-drag-region
+        onMouseDown={handleWindowHeaderMouseDown}
+        className="h-[52px] px-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0 bg-[var(--bg-canvas)] select-none"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
           {!popoutThreadId && (
             <button
-              onClick={toggleSidebar}
-              title="折叠/展开左侧边栏 (Cmd/Ctrl+B)"
+              onClick={() => toggleSidebar()}
+              title={
+                sidebarOpen
+                  ? "收起左侧边栏 (Cmd/Ctrl+B)"
+                  : "展开左侧边栏 (Cmd/Ctrl+B)"
+              }
               className={cn(
-                "p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800",
-                !sidebarOpen && "text-blue-500"
+                "p-1.5 rounded-lg transition-colors cursor-pointer",
+                !sidebarOpen
+                  ? "bg-blue-500/12 text-blue-600 dark:text-blue-400 hover:bg-blue-500/20"
+                  : "text-slate-500 hover:bg-slate-100 dark:hover:bg-zinc-800 hover:text-[var(--text-primary)]"
               )}
             >
-              <PanelLeft className="w-4 h-4" />
+              {sidebarOpen ? (
+                <PanelLeftClose className="w-4 h-4" />
+              ) : (
+                <PanelLeftOpen className="w-4 h-4" />
+              )}
             </button>
           )}
 
           {activeThread ? (
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0">
               {editingTitle ? (
                 <input
                   autoFocus
@@ -121,24 +182,25 @@ export const ThreadView: React.FC = () => {
                     if (e.key === "Enter") commitTitle();
                     if (e.key === "Escape") setEditingTitle(false);
                   }}
-                  className="px-2 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 text-sm font-semibold text-[var(--text-primary)] focus:outline-none"
+                  className="px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-zinc-800 text-[15px] font-bold text-[var(--text-primary)] focus:outline-none"
                 />
               ) : (
                 <h1
+                  data-no-drag="true"
                   onDoubleClick={startEditTitle}
                   title="双击重命名线程标题"
-                  className="text-sm font-semibold text-[var(--text-primary)] truncate cursor-pointer"
+                  className="text-[15px] font-bold tracking-tight text-[var(--text-primary)] truncate cursor-pointer"
                 >
                   {activeThread.title}
                 </h1>
               )}
 
               {activeProject && (
-                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-zinc-200/60 dark:bg-zinc-800/80 text-zinc-500 shrink-0">
+                <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium bg-slate-100 dark:bg-zinc-800/85 text-slate-600 dark:text-zinc-300 border border-slate-200/80 dark:border-zinc-700/60 shrink-0">
                   {activeProject.name}
                   {gitStatus?.is_git_repo && (
                     <>
-                      <span>•</span>
+                      <span className="opacity-50">·</span>
                       <GitBranch className="w-3 h-3 text-emerald-500" />
                       <span className="font-mono-code">{gitStatus.current_branch}</span>
                     </>
@@ -147,14 +209,54 @@ export const ThreadView: React.FC = () => {
               )}
             </div>
           ) : (
-            <span className="text-sm font-medium text-zinc-500">
+            <span className="text-sm font-semibold text-slate-500">
               新建或选择一个工程会话
             </span>
           )}
         </div>
 
-        {/* Right Header Controls: Handoff, Diff Pill, Open in IDE, Pop-out, Terminal, Diff Toggle */}
+        {/* Right Header Controls: SSH, Handoff, Diff Pill, Open in IDE, Pop-out, Terminal, Diff Toggle */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {isSshThread && (
+            <>
+              <button
+                onClick={() =>
+                  activeSshHostId
+                    ? connectSshTerminal(
+                        activeSshHostId,
+                        "curl -fsSL https://antigravity.google/cli/install.sh | bash && export PATH=\"$HOME/.local/bin:$PATH\" && agy --version"
+                      )
+                    : setSshModalOpen(true)
+                }
+                title="在目标远程开发机上一键下载安装或升级 `agy` CLI"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-amber-500/12 text-amber-800 dark:text-amber-300 hover:bg-amber-500/22 border border-amber-500/25 transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-amber-500" />
+                <span>远端安装 agy</span>
+              </button>
+              <button
+                onClick={() =>
+                  activeSshHostId
+                    ? connectSshTerminal(activeSshHostId)
+                    : setSshModalOpen(true)
+                }
+                title={
+                  activeSshHost
+                    ? `打开 ${activeSshHost.username || "root"}@${activeSshHost.host} 交互式 SSH 终端`
+                    : "打开 SSH 远程连接管理"
+                }
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-cyan-500/12 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/22 border border-cyan-500/25 transition-colors cursor-pointer"
+              >
+                <Server className="w-3.5 h-3.5" />
+                <span>
+                  {activeSshHost
+                    ? `SSH 终端 (${activeSshHost.label})`
+                    : "SSH 远程终端"}
+                </span>
+              </button>
+            </>
+          )}
+
           {activeThread && activeThread.env_type === "worktree" && (
             <button
               disabled={handoffBusy}
@@ -180,14 +282,31 @@ export const ThreadView: React.FC = () => {
           )}
 
           {/* Repo File Explorer Quick Switch */}
-          {activeThread && !popoutThreadId && (
+          {activeThread && !isSshThread && !popoutThreadId && (
             <button
               onClick={() => setCenterView("files")}
               title="打开当前仓库/Worktree 文件查看页 (Cmd/Ctrl+E)"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-zinc-200/50 dark:bg-zinc-800/60 text-zinc-500 hover:text-[var(--text-primary)] transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 hover:bg-slate-200/80 dark:bg-zinc-800/75 dark:hover:bg-zinc-800 text-slate-600 dark:text-zinc-300 border border-slate-200/80 dark:border-zinc-700/60 transition-colors cursor-pointer"
             >
               <FolderTree className="w-3.5 h-3.5 text-sky-500" />
-              <span>文件浏览</span>
+              <span className="hidden xl:inline">文件浏览</span>
+            </button>
+          )}
+
+          {/* Quick Distill Thread to Global Memory Pill */}
+          {activeThread && (
+            <button
+              disabled={memorySummarizing}
+              onClick={handleQuickSummarizeMemory}
+              title="让 Agent 从当前会话自动提炼长期偏好并写入全局记忆 (~/.gemini/config/GEMINI.md)"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-50 hover:bg-purple-100/90 dark:bg-purple-500/12 dark:hover:bg-purple-500/20 text-purple-700 dark:text-purple-300 border border-purple-200/80 dark:border-purple-500/25 transition-colors cursor-pointer"
+            >
+              {memorySummarizing ? (
+                <Loader2 className="w-3.5 h-3.5 text-purple-600 animate-spin" />
+              ) : (
+                <BrainCircuit className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+              )}
+              <span className="hidden sm:inline">记忆提炼</span>
             </button>
           )}
 
@@ -203,16 +322,16 @@ export const ThreadView: React.FC = () => {
               }}
               title="查看与派发子智能体 (Subagents)"
               className={cn(
-                "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition-colors",
+                "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer",
                 diffPaneOpen && rightPaneTab === "subagents"
-                  ? "bg-purple-500/15 border-purple-500/35 text-purple-500 font-medium"
-                  : "bg-zinc-200/50 dark:bg-zinc-800/60 border-transparent text-zinc-500 hover:text-[var(--text-primary)]"
+                  ? "bg-purple-100 dark:bg-purple-500/22 border-purple-300 dark:border-purple-500/45 text-purple-800 dark:text-purple-200 shadow-2xs"
+                  : "bg-purple-50/90 hover:bg-purple-100/80 dark:bg-purple-500/10 dark:hover:bg-purple-500/18 border-purple-200/85 dark:border-purple-500/25 text-purple-700 dark:text-purple-300"
               )}
             >
-              <Bot className="w-3.5 h-3.5 text-purple-500" />
+              <Bot className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
               <span>Subagents</span>
               {(subagentsByThread[activeThread.id]?.length || 0) > 0 && (
-                <span className="px-1.5 rounded-full text-[10px] font-mono-code bg-purple-500 text-white">
+                <span className="px-1.5 rounded-full text-[10.5px] font-mono-code bg-purple-600 text-white">
                   {subagentsByThread[activeThread.id]?.length}
                 </span>
               )}
@@ -231,20 +350,20 @@ export const ThreadView: React.FC = () => {
               }}
               title="打开/关闭代码审查与 Diff 面板 (Cmd/Ctrl+Shift+D)"
               className={cn(
-                "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono-code border transition-colors",
+                "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold font-mono-code border transition-colors cursor-pointer",
                 diffPaneOpen && rightPaneTab === "diff"
-                  ? "bg-blue-500/10 border-blue-500/30 text-blue-500"
-                  : "bg-zinc-200/50 dark:bg-zinc-800/60 border-transparent text-zinc-500 hover:text-[var(--text-primary)]"
+                  ? "bg-blue-50 dark:bg-blue-500/15 border-blue-200 dark:border-blue-500/35 text-blue-700 dark:text-blue-300"
+                  : "bg-slate-100 hover:bg-slate-200/80 dark:bg-zinc-800/75 border-slate-200/80 dark:border-zinc-700/60 text-slate-600 dark:text-zinc-300"
               )}
             >
-              <GitCompare className="w-3.5 h-3.5" />
-              <span className="text-emerald-500">+{gitStatus.total_additions}</span>
-              <span className="text-red-500">-{gitStatus.total_deletions}</span>
+              <GitCompare className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <span className="text-emerald-600 dark:text-emerald-400">+{gitStatus.total_additions}</span>
+              <span className="text-red-600 dark:text-red-400">-{gitStatus.total_deletions}</span>
             </button>
           )}
 
           {/* Open in External IDE / File Manager */}
-          {activeThread && (
+          {activeThread && !isSshThread && (
             <div className="flex items-center">
               {availableEditors.length > 0 ? (
                 <button
@@ -294,16 +413,26 @@ export const ThreadView: React.FC = () => {
 
           <button
             onClick={() => toggleDiffPane()}
-            title="切换右侧代码审查面板"
+            title={
+              diffPaneOpen
+                ? "收起右侧边栏 (Cmd/Ctrl+Shift+D)"
+                : "展开右侧边栏 (Cmd/Ctrl+Shift+D)"
+            }
             className={cn(
-              "p-1.5 rounded-lg transition-colors",
+              "p-1.5 rounded-lg transition-colors cursor-pointer",
               diffPaneOpen
                 ? "bg-blue-500/15 text-blue-500"
                 : "text-zinc-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-[var(--text-primary)]"
             )}
           >
-            <PanelRight className="w-4 h-4" />
+            {diffPaneOpen ? (
+              <PanelRightClose className="w-4 h-4" />
+            ) : (
+              <PanelRightOpen className="w-4 h-4" />
+            )}
           </button>
+
+          {(!diffPaneOpen || Boolean(popoutThreadId)) && <WindowControls />}
         </div>
       </header>
 

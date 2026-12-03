@@ -5,6 +5,7 @@ pub mod git;
 pub mod platform;
 pub mod pty;
 pub mod scheduler;
+pub mod ssh;
 pub mod state;
 pub mod storage;
 
@@ -122,6 +123,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::detect_cli_environment,
+            commands::check_agy_update_status,
+            commands::run_local_agy_update,
             commands::set_custom_agy_path,
             commands::list_models_and_agents,
             commands::get_quota_summary,
@@ -156,6 +159,14 @@ pub fn run() {
             commands::resolve_permission,
             commands::rewind_thread,
             commands::search_all,
+            commands::ask_side_question,
+            commands::list_ssh_hosts,
+            commands::upsert_ssh_host,
+            commands::delete_ssh_host,
+            commands::test_ssh_host,
+            commands::manage_ssh_remote_agy,
+            commands::open_ssh_workspace,
+            commands::pty_spawn_ssh,
             commands::get_git_status,
             commands::get_git_diff,
             commands::read_workspace_file,
@@ -198,6 +209,7 @@ pub fn run() {
             commands::get_file_commit_diff,
             commands::get_memory_snapshot,
             commands::save_memory_snapshot,
+            commands::summarize_global_memory,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZeroG");

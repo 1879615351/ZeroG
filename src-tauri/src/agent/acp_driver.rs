@@ -342,7 +342,7 @@ where
                 "clientInfo": {
                     "name": "zerog",
                     "title": "ZeroG — Antigravity Desktop",
-                    "version": "0.1.0"
+                    "version": "0.2.0"
                 }
             }),
         ),
@@ -406,6 +406,12 @@ where
             .ok_or_else(|| anyhow::anyhow!("ACP `session/new` 未返回有效 sessionId"))?
             .to_string();
     }
+
+    emit(AgentStreamEvent::SessionInitialized {
+        thread_id: thread_id.clone(),
+        driver_kind: "acp".to_string(),
+        session_id: session_id.clone(),
+    });
 
     if !thread.agent_mode.is_empty() {
         let _ = send_rpc(
@@ -628,25 +634,34 @@ async fn handle_acp_session_update(
                 .get("kind")
                 .and_then(|v| v.as_str())
                 .unwrap_or("other");
-            let raw_input = update.get("rawInput");
+            let raw_input = update.get("rawInput").filter(|v| {
+                !v.is_null() && v.as_object().map(|o| !o.is_empty()).unwrap_or(true)
+            });
             let title_raw = update
                 .get("title")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
 
-            let is_subagent_tool = {
-                let t_low = title_raw.as_deref().unwrap_or("").to_lowercase();
+            let detect_subagent = |t_opt: Option<&str>, inp_opt: Option<&Value>| -> bool {
+                let t_low = t_opt.unwrap_or("").to_lowercase();
                 t_low.contains("subagent")
+                    || t_low.contains("invoke_subagent")
+                    || t_low.contains("define_subagent")
+                    || t_low.contains("run_workflow")
                     || t_low.contains("swarm")
-                    || raw_input.is_some_and(|inp| {
+                    || inp_opt.is_some_and(|inp| {
                         inp.get("TypeName").is_some()
+                            || inp.get("typeName").is_some()
                             || inp.get("Role").is_some()
                             || inp.get("Recipient").is_some()
+                            || inp.get("EnableSubagentTools").is_some()
                             || (inp.get("action").is_some() && inp.get("brief").is_some())
                     })
             };
 
-            let mapped_kind = if is_subagent_tool {
+            let is_subagent_now = detect_subagent(title_raw.as_deref(), raw_input);
+
+            let mapped_kind = if is_subagent_now {
                 "subagent".to_string()
             } else {
                 match raw_kind {
@@ -657,22 +672,6 @@ async fn handle_acp_session_update(
                     other => other,
                 }
                 .to_string()
-            };
-
-            let title = if is_subagent_tool {
-                let sub_type = raw_input
-                    .and_then(|i| i.get("TypeName").or_else(|| i.get("action")))
-                    .and_then(|v| v.as_str());
-                let sub_role = raw_input
-                    .and_then(|i| i.get("Role").or_else(|| i.get("name")))
-                    .and_then(|v| v.as_str());
-                match (sub_type, sub_role) {
-                    (Some(tp), Some(rl)) => Some(format!("Subagent [{tp}] • {rl}")),
-                    (None, Some(rl)) => Some(format!("Subagent • {rl}")),
-                    _ => title_raw,
-                }
-            } else {
-                title_raw
             };
 
             let raw_status = update
@@ -720,9 +719,9 @@ async fn handle_acp_session_update(
                     thread_id: thread_id.to_string(),
                     external_call_id: Some(ext_id.clone()),
                     kind: mapped_kind.clone(),
-                    title: title.clone().unwrap_or_else(|| ext_id.clone()),
+                    title: title_raw.clone().unwrap_or_else(|| ext_id.clone()),
                     status: mapped_status.clone(),
-                    input_json: update.get("rawInput").cloned(),
+                    input_json: raw_input.cloned().or_else(|| update.get("rawInput").cloned()),
                     output_text: output_text.clone(),
                     diff_preview: None,
                     exit_code: None,
@@ -730,9 +729,51 @@ async fn handle_acp_session_update(
                     finished_at: None,
                 });
 
-            if let Some(t) = title {
-                entry.title = t;
+            if let Some(inp) = raw_input {
+                entry.input_json = Some(inp.clone());
             }
+            if let Some(ref t) = title_raw {
+                entry.title = t.clone();
+            }
+
+            // Re-evaluate subagent classification once input_json / title are merged
+            if entry.kind == "subagent"
+                || detect_subagent(Some(entry.title.as_str()), entry.input_json.as_ref())
+            {
+                entry.kind = "subagent".to_string();
+                let sub_type = entry
+                    .input_json
+                    .as_ref()
+                    .and_then(|i| {
+                        i.get("TypeName")
+                            .or_else(|| i.get("typeName"))
+                            .or_else(|| i.get("action"))
+                    })
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let sub_role = entry
+                    .input_json
+                    .as_ref()
+                    .and_then(|i| {
+                        i.get("Role")
+                            .or_else(|| i.get("role"))
+                            .or_else(|| i.get("name"))
+                    })
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                match (sub_type, sub_role) {
+                    (Some(tp), Some(rl)) => {
+                        entry.title = format!("Subagent [{tp}] • {rl}");
+                    }
+                    (None, Some(rl)) => {
+                        entry.title = format!("Subagent • {rl}");
+                    }
+                    _ => {}
+                }
+            } else if entry.kind == "other" && mapped_kind != "other" {
+                entry.kind = mapped_kind;
+            }
+
             entry.status = mapped_status.clone();
             if let Some(out) = output_text {
                 entry.output_text = Some(out);

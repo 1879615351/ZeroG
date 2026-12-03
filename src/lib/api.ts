@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   AccountProfileDto,
   AgentStreamEvent,
+  AgyUpdateStatusDto,
   AuthStatusDto,
   Automation,
   AutomationRun,
@@ -10,11 +11,13 @@ import type {
   CustomizationsSnapshot,
   FileDiffDto,
   GitRepoStatus,
+  GlobalMemorySummaryResultDto,
   GoogleLoginMethod,
   HandoffResultDto,
   MemorySnapshotDto,
   MessageRecord,
   ModelsAndAgentsCatalog,
+  OpenSshWorkspaceDto,
   PendingPermissionDto,
   PermissionResolution,
   Project,
@@ -27,6 +30,9 @@ import type {
   RepoTreeEntryDto,
   ReviewComment,
   SearchHit,
+  SideQuestionAnswerDto,
+  SshHostRecord,
+  SshProbeResultDto,
   SubagentRunItem,
   Thread,
   ThreadEnvType,
@@ -65,6 +71,24 @@ export const api = {
 
   setCustomAgyPath: (path: string | null) =>
     safeInvoke<CliEnvironmentStatus>("set_custom_agy_path", { path }),
+
+  checkAgyUpdateStatus: () =>
+    safeInvoke<AgyUpdateStatusDto>("check_agy_update_status", undefined, {
+      state: "missing",
+      agy_found: false,
+      agy_path: null,
+      installed_version: null,
+      latest_version: null,
+      update_available: false,
+      release_notes: null,
+      install_command: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+      update_command: "agy update",
+      docs_url: "https://antigravity.google/docs/getting-started",
+      checked_at: Date.now(),
+    }),
+
+  runLocalAgyUpdate: () =>
+    safeInvoke<AgyUpdateStatusDto>("run_local_agy_update"),
 
   listModelsAndAgents: () =>
     safeInvoke<ModelsAndAgentsCatalog>("list_models_and_agents", undefined, {
@@ -234,7 +258,8 @@ export const api = {
       thread_id: string;
       text: string;
       attachments: PromptAttachment[];
-      override_behavior?: "steer" | "queue";
+      override_behavior?: "interject" | "steer" | "queue";
+      auto_subagents?: boolean;
     },
     onEvent: (evt: AgentStreamEvent) => void
   ) => {
@@ -271,6 +296,55 @@ export const api = {
     safeInvoke<void>("rewind_thread", { threadId, fromTurnIndex }),
 
   searchAll: (query: string) => safeInvoke<SearchHit[]>("search_all", { query }, []),
+
+  askSideQuestion: (threadId: string, question: string) =>
+    safeInvoke<SideQuestionAnswerDto>("ask_side_question", { threadId, question }),
+
+  // SSH Remote Connections & Host Memory
+  listSshHosts: () => safeInvoke<SshHostRecord[]>("list_ssh_hosts", undefined, []),
+
+  upsertSshHost: (req: {
+    id?: string | null;
+    label: string;
+    host: string;
+    port?: number;
+    username?: string | null;
+    identity_file?: string | null;
+    remote_workdir?: string | null;
+    extra_args?: string | null;
+  }) => safeInvoke<SshHostRecord>("upsert_ssh_host", { req }),
+
+  deleteSshHost: (hostId: string) =>
+    safeInvoke<void>("delete_ssh_host", { hostId }),
+
+  testSshHost: (hostId: string) =>
+    safeInvoke<SshProbeResultDto>("test_ssh_host", { hostId }),
+
+  manageSshRemoteAgy: (hostId: string, action: "install" | "update") =>
+    safeInvoke<SshProbeResultDto>("manage_ssh_remote_agy", { hostId, action }),
+
+  openSshWorkspace: (hostId: string) =>
+    safeInvoke<OpenSshWorkspaceDto>("open_ssh_workspace", { hostId }),
+
+  ptySpawnSsh: async (
+    hostId: string,
+    cols: number,
+    rows: number,
+    onData: (chunk: string) => void,
+    threadId?: string | null,
+    initialCommand?: string | null
+  ) => {
+    const channel = new Channel<string>();
+    channel.onmessage = onData;
+    return safeInvoke<PtySessionInfo>("pty_spawn_ssh", {
+      hostId,
+      threadId: threadId || null,
+      initialCommand: initialCommand || null,
+      cols,
+      rows,
+      onData: channel,
+    });
+  },
 
   // Git, Diff & Worktrees
   getGitStatus: (cwd: string) =>
@@ -499,4 +573,10 @@ export const api = {
     project_shared_content?: string | null;
     project_private_memory?: string | null;
   }) => safeInvoke<MemorySnapshotDto>("save_memory_snapshot", { req }),
+
+  summarizeGlobalMemory: (req: {
+    thread_id?: string | null;
+    custom_focus?: string | null;
+    apply_immediately?: boolean;
+  }) => safeInvoke<GlobalMemorySummaryResultDto>("summarize_global_memory", { req }),
 };

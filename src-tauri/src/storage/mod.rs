@@ -185,6 +185,20 @@ impl SqliteStore {
                 body,
                 tokenize = 'unicode61'
             );
+
+            CREATE TABLE IF NOT EXISTS ssh_hosts (
+                id                TEXT PRIMARY KEY,
+                label             TEXT NOT NULL,
+                host              TEXT NOT NULL,
+                port              INTEGER NOT NULL DEFAULT 22,
+                username          TEXT,
+                identity_file     TEXT,
+                remote_workdir    TEXT NOT NULL DEFAULT '~',
+                extra_args        TEXT,
+                last_connected_at INTEGER,
+                created_at        INTEGER NOT NULL,
+                updated_at        INTEGER NOT NULL
+            );
             "#,
         )?;
         Ok(())
@@ -1210,6 +1224,113 @@ impl SqliteStore {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(hits)
+    }
+
+    // ---------------- Remembered SSH Hosts ----------------
+
+    pub fn list_ssh_hosts(&self) -> Result<Vec<SshHostRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, label, host, port, username, identity_file, remote_workdir,
+                    extra_args, last_connected_at, created_at, updated_at
+             FROM ssh_hosts
+             ORDER BY COALESCE(last_connected_at, 0) DESC, updated_at DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(SshHostRecord {
+                id: r.get(0)?,
+                label: r.get(1)?,
+                host: r.get(2)?,
+                port: r.get::<_, u16>(3).unwrap_or(22),
+                username: r.get(4)?,
+                identity_file: r.get(5)?,
+                remote_workdir: r.get(6)?,
+                extra_args: r.get(7)?,
+                last_connected_at: r.get(8)?,
+                created_at: r.get(9)?,
+                updated_at: r.get(10)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    pub fn get_ssh_host(&self, host_id: &str) -> Result<Option<SshHostRecord>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, label, host, port, username, identity_file, remote_workdir,
+                    extra_args, last_connected_at, created_at, updated_at
+             FROM ssh_hosts WHERE id = ?1",
+            params![host_id],
+            |r| {
+                Ok(SshHostRecord {
+                    id: r.get(0)?,
+                    label: r.get(1)?,
+                    host: r.get(2)?,
+                    port: r.get::<_, u16>(3).unwrap_or(22),
+                    username: r.get(4)?,
+                    identity_file: r.get(5)?,
+                    remote_workdir: r.get(6)?,
+                    extra_args: r.get(7)?,
+                    last_connected_at: r.get(8)?,
+                    created_at: r.get(9)?,
+                    updated_at: r.get(10)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn upsert_ssh_host(&self, item: &SshHostRecord) -> Result<SshHostRecord> {
+        let now = Self::now_ms();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO ssh_hosts (
+                id, label, host, port, username, identity_file, remote_workdir,
+                extra_args, last_connected_at, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT(id) DO UPDATE SET
+                label = excluded.label,
+                host = excluded.host,
+                port = excluded.port,
+                username = excluded.username,
+                identity_file = excluded.identity_file,
+                remote_workdir = excluded.remote_workdir,
+                extra_args = excluded.extra_args,
+                updated_at = ?11",
+            params![
+                item.id,
+                item.label,
+                item.host,
+                item.port as i64,
+                item.username,
+                item.identity_file,
+                item.remote_workdir,
+                item.extra_args,
+                item.last_connected_at,
+                item.created_at,
+                now
+            ],
+        )?;
+        drop(conn);
+        self.get_ssh_host(&item.id)?
+            .ok_or_else(|| anyhow::anyhow!("Failed to load saved SSH host"))
+    }
+
+    pub fn touch_ssh_host_connected(&self, host_id: &str) -> Result<()> {
+        let now = Self::now_ms();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE ssh_hosts SET last_connected_at = ?2, updated_at = ?2 WHERE id = ?1",
+            params![host_id, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_ssh_host(&self, host_id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM ssh_hosts WHERE id = ?1", params![host_id])?;
+        Ok(())
     }
 }
 

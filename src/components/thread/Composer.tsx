@@ -2,8 +2,11 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   AtSign,
+  Bot,
   FileCode2,
   ListOrdered,
+  Loader2,
+  MessageCircleQuestion,
   Mic,
   Paperclip,
   Shield,
@@ -17,6 +20,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "@/stores/useAppStore";
 import { api } from "@/lib/api";
 import { BUILTIN_SLASH_COMMANDS, cn } from "@/lib/utils";
+import { MarkdownRenderer } from "@/components/common/MarkdownRenderer";
 import type { PromptAttachment, ThreadEnvType } from "@/lib/types";
 import {
   EffortSelectorPopover,
@@ -33,23 +37,59 @@ export const Composer: React.FC = () => {
     activeThreadId,
     catalog,
     queuesByThread,
+    sideAnswersByThread,
+    sideQuestionBusy,
+    autoSubagentsEnabled,
+    setAutoSubagentsEnabled,
+    composerDraftsByThread,
+    setComposerDraft,
+    clearComposerDraft,
     composerInjectedText,
     composerInjectedAttachments,
     clearComposerInjection,
     sendPrompt,
+    askSideQuestion,
+    dismissSideAnswer,
     cancelActiveTurn,
     updateThreadMeta,
     createNewThread,
+    setSshModalOpen,
     showToast,
   } = useAppStore();
 
   const activeThread = threads.find((t) => t.id === activeThreadId) || null;
+  const draftKey = activeThreadId || "__new__";
+  const currentDraft = composerDraftsByThread[draftKey] || {
+    text: "",
+    attachments: [],
+  };
+  const text = currentDraft.text;
+  const attachments = currentDraft.attachments;
+  const setText = (next: string | ((prev: string) => string)) => {
+    const prevVal =
+      useAppStore.getState().composerDraftsByThread[draftKey]?.text || "";
+    const resolved = typeof next === "function" ? next(prevVal) : next;
+    setComposerDraft(draftKey, { text: resolved });
+  };
+  const setAttachments = (
+    next:
+      | PromptAttachment[]
+      | ((prev: PromptAttachment[]) => PromptAttachment[])
+  ) => {
+    const prevVal =
+      useAppStore.getState().composerDraftsByThread[draftKey]?.attachments ||
+      [];
+    const resolved = typeof next === "function" ? next(prevVal) : next;
+    setComposerDraft(draftKey, { attachments: resolved });
+  };
+
   const queue = activeThreadId ? queuesByThread[activeThreadId] || [] : [];
+  const sideAnswers = activeThreadId
+    ? sideAnswersByThread[activeThreadId] || []
+    : [];
   const isRunning =
     activeThread?.status === "running" || activeThread?.status === "waiting_approval";
 
-  const [text, setText] = useState("");
-  const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState("");
   const [mentionFiles, setMentionFiles] = useState<string[]>([]);
@@ -67,17 +107,9 @@ export const Composer: React.FC = () => {
   const selectorsBarRef = useRef<HTMLDivElement>(null);
   usePopoverDismiss(openSelector, setOpenSelector, selectorsBarRef);
 
-  // Consume external injections (from Terminal error selection or Diff Review Comments)
+  // Focus Composer when external injection arrives (draft merge already handled in store)
   useEffect(() => {
     if (composerInjectedText || composerInjectedAttachments.length > 0) {
-      if (composerInjectedText) {
-        setText((prev) =>
-          prev ? `${prev}\n\n${composerInjectedText}` : composerInjectedText
-        );
-      }
-      if (composerInjectedAttachments.length > 0) {
-        setAttachments((prev) => [...prev, ...composerInjectedAttachments]);
-      }
       clearComposerInjection();
       textareaRef.current?.focus();
     }
@@ -188,14 +220,15 @@ export const Composer: React.FC = () => {
     }
   };
 
-  const handleSubmit = async (overrideBehavior?: "steer" | "queue") => {
+  const handleSubmit = async (
+    overrideBehavior?: "interject" | "steer" | "queue"
+  ) => {
     const trimmed = text.trim();
     if (!trimmed && attachments.length === 0) return;
 
     const toSendText = trimmed || "请分析附加的文件上下文";
     const toSendAtts = [...attachments];
-    setText("");
-    setAttachments([]);
+    clearComposerDraft(draftKey);
     setMentionOpen(false);
     setSlashOpen(false);
 
@@ -209,7 +242,23 @@ export const Composer: React.FC = () => {
       });
       if (!created) return;
     }
-    await sendPrompt(toSendText, toSendAtts, overrideBehavior);
+    const effectiveBehavior =
+      overrideBehavior ??
+      (isRunning
+        ? followUpBehavior === "queue"
+          ? "queue"
+          : "interject"
+        : undefined);
+    await sendPrompt(toSendText, toSendAtts, effectiveBehavior);
+  };
+
+  const handleSideQuestion = async () => {
+    const trimmed = text.trim();
+    if (!trimmed || sideQuestionBusy) return;
+    setText("");
+    setMentionOpen(false);
+    setSlashOpen(false);
+    await askSideQuestion(trimmed);
   };
 
   const handleRemoveQueued = async (itemId: string) => {
@@ -358,6 +407,69 @@ export const Composer: React.FC = () => {
           </div>
         )}
 
+        {/* Side Question (旁白快问) Busy Indicator & Ephemeral Answers */}
+        {sideQuestionBusy && (
+          <div className="mb-2 px-3.5 py-2 rounded-xl bg-indigo-500/10 border border-indigo-500/25 flex items-center gap-2 text-xs text-indigo-700 dark:text-indigo-300">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500 shrink-0" />
+            <span>正在后台并行解答旁白问题（不会打断当前主任务执行）…</span>
+          </div>
+        )}
+
+        {activeThreadId && sideAnswers.length > 0 && (
+          <div className="mb-2 space-y-2">
+            {sideAnswers.map((ans) => (
+              <div
+                key={ans.id}
+                className="rounded-xl border border-indigo-500/30 bg-[var(--bg-elevated)] shadow-sm overflow-hidden"
+              >
+                <div className="px-3 py-1.5 bg-indigo-500/10 border-b border-indigo-500/20 flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <MessageCircleQuestion className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                    <span className="font-semibold text-indigo-700 dark:text-indigo-300 shrink-0">
+                      旁白快问
+                    </span>
+                    <span className="text-[var(--text-secondary)] truncate">
+                      “{ans.question}”
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setText(
+                          `请参考以下确认信息调整当前任务方向：\n> ${ans.question}\n\n${ans.answer_md}`
+                        );
+                        dismissSideAnswer(activeThreadId, ans.id);
+                        textareaRef.current?.focus();
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 cursor-pointer transition-colors"
+                    >
+                      <Zap className="w-3 h-3" />
+                      填入插话
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => dismissSideAnswer(activeThreadId, ans.id)}
+                      title="关闭旁白卡片"
+                      className="p-0.5 rounded text-zinc-400 hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="px-3.5 py-2.5 max-h-48 overflow-y-auto select-text">
+                  <MarkdownRenderer
+                    content={ans.answer_md}
+                    className="text-xs leading-relaxed"
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* Queued Follow-ups Banner while Agent is Running */}
         {queue.length > 0 && (
           <div className="mb-2 px-3 py-2 rounded-xl bg-blue-500/10 border border-blue-500/20 space-y-1.5">
@@ -386,16 +498,46 @@ export const Composer: React.FC = () => {
         )}
 
         {/* Main Composer Box */}
-        <div className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus-within:border-blue-500/60 shadow-sm transition-colors">
+        <div
+          className={cn(
+            "rounded-2xl bg-white dark:bg-[var(--bg-elevated)] border shadow-[0_8px_28px_-6px_rgba(15,23,42,0.08)] dark:shadow-lg transition-all",
+            isRunning
+              ? "border-amber-400 dark:border-amber-500/55 ring-2 ring-amber-400/15 focus-within:border-amber-500"
+              : "border-slate-200/95 dark:border-[var(--border-subtle)] focus-within:border-blue-500/70 focus-within:ring-2 focus-within:ring-blue-500/10"
+          )}
+        >
+          {/* Live Interject Banner while Agent is Running */}
+          {isRunning && (
+            <div className="rounded-t-2xl px-3.5 py-2 bg-[#fef3c7] dark:bg-amber-500/15 border-b border-amber-300/70 dark:border-amber-500/25 flex items-center justify-between gap-2 text-[11.5px]">
+              <div className="flex items-center gap-2 min-w-0 text-amber-950 dark:text-amber-200">
+                <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+                <span className="truncate">
+                  Agent 执行中 — 支持<strong>「立即插话」</strong>（保留上下文实时转向）、
+                  <strong>「旁白快问」</strong>（不打断主任务）或<strong>「排入队列」</strong>
+                </span>
+              </div>
+              {!text.trim() && (
+                <button
+                  type="button"
+                  onClick={() => textareaRef.current?.focus()}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-950 dark:text-amber-200 shrink-0 cursor-pointer transition-colors"
+                >
+                  <Zap className="w-3 h-3" />
+                  输入插话
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Attached Context Chips */}
           {attachments.length > 0 && (
-            <div className="px-3 pt-2.5 flex flex-wrap gap-1.5">
+            <div className="px-3.5 pt-2.5 flex flex-wrap gap-1.5">
               {attachments.map((att, idx) => (
                 <span
                   key={`${att.label}-${idx}`}
-                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs bg-zinc-200/70 dark:bg-zinc-800 text-[var(--text-primary)] border border-[var(--border-subtle)]"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 font-medium"
                 >
-                  <FileCode2 className="w-3 h-3 text-blue-500" />
+                  <FileCode2 className="w-3 h-3 text-blue-600 dark:text-blue-400" />
                   <span className="max-w-[180px] truncate font-mono-code text-[11px]">
                     {att.label}
                   </span>
@@ -403,7 +545,7 @@ export const Composer: React.FC = () => {
                     onClick={() =>
                       setAttachments((prev) => prev.filter((_, i) => i !== idx))
                     }
-                    className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                    className="text-blue-400 hover:text-blue-700 dark:hover:text-blue-200"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -419,6 +561,13 @@ export const Composer: React.FC = () => {
             value={text}
             onChange={(e) => handleInputChange(e.target.value)}
             onKeyDown={(e) => {
+              if (e.key === "Enter" && e.altKey && !e.nativeEvent.isComposing) {
+                if (isRunning && text.trim()) {
+                  e.preventDefault();
+                  handleSideQuestion();
+                  return;
+                }
+              }
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 handleSubmit();
@@ -426,16 +575,16 @@ export const Composer: React.FC = () => {
             }}
             placeholder={
               isRunning
-                ? followUpBehavior === "steer"
-                  ? "Agent 正在运行 — 输入新指令实时纠偏 (Steer)，或切换为 Queue 排队..."
-                  : "Agent 正在运行 — 输入后续任务加入执行队列 (Queue)..."
+                ? followUpBehavior !== "queue"
+                  ? "输入插话内容：回车立即插话补充/纠偏（保留当前会话上下文），Alt+Enter 旁白快问不打断..."
+                  : "Agent 正在运行 — 回车加入后续队列，或点击右侧「立即插话」实时介入..."
                 : "向 Antigravity 描述编码任务，输入 @ 引用文件，输入 / 调用技能与命令..."
             }
             className="w-full px-3.5 pt-3 pb-2 bg-transparent text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-zinc-400 dark:placeholder:text-zinc-500 resize-none focus:outline-none select-text"
           />
 
           {/* Bottom Codex-Style Control Pills Bar */}
-          <div className="px-2.5 pb-2 pt-1.5 flex items-center justify-between gap-2 flex-wrap border-t border-zinc-200/45 dark:border-zinc-800/60">
+          <div className="px-3 pb-2.5 pt-2 flex items-center justify-between gap-2 flex-wrap border-t border-slate-100 dark:border-zinc-800/60">
             <div
               ref={selectorsBarRef}
               className="flex items-center gap-1.5 flex-wrap"
@@ -456,8 +605,12 @@ export const Composer: React.FC = () => {
                   setOpenSelector((prev) => (prev === "env" ? null : "env"))
                 }
                 onSelect={(env) => {
-                  setPendingEnvForNew(env);
                   setOpenSelector(null);
+                  if (env === "ssh") {
+                    setSshModalOpen(true);
+                    return;
+                  }
+                  setPendingEnvForNew(env);
                 }}
               />
 
@@ -508,10 +661,10 @@ export const Composer: React.FC = () => {
                 }
                 onClick={handleToggleSandbox}
                 className={cn(
-                  "h-7 inline-flex items-center gap-1 px-2.5 rounded-full text-[11.5px] font-medium transition-all border cursor-pointer",
+                  "h-7 inline-flex items-center gap-1 px-2.5 rounded-full text-[11.5px] font-semibold transition-all border cursor-pointer",
                   currentSandbox
-                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25 hover:bg-emerald-500/15"
-                    : "bg-zinc-200/55 dark:bg-zinc-800/75 text-zinc-400 border-transparent hover:text-[var(--text-primary)]"
+                    ? "bg-emerald-50 dark:bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/25 hover:bg-emerald-100/80"
+                    : "bg-slate-100 dark:bg-zinc-800/75 text-slate-500 dark:text-zinc-400 border-slate-200/80 dark:border-zinc-700/60 hover:text-[var(--text-primary)]"
                 )}
               >
                 {currentSandbox ? (
@@ -522,28 +675,48 @@ export const Composer: React.FC = () => {
                 <span>Sandbox</span>
               </button>
 
-              {/* Steer vs Queue Switcher */}
+              {/* Auto Parallel Subagents Dispatch Pill */}
+              <button
+                type="button"
+                title={
+                  autoSubagentsEnabled
+                    ? "自动子智能体协同已开启：复杂检索与多模块开发时自动并行派发子智能体"
+                    : "自动子智能体协同已关闭：仅使用主智能体串行处理"
+                }
+                onClick={() => setAutoSubagentsEnabled(!autoSubagentsEnabled)}
+                className={cn(
+                  "h-7 inline-flex items-center gap-1 px-2.5 rounded-full text-[11.5px] font-semibold transition-all border cursor-pointer",
+                  autoSubagentsEnabled
+                    ? "bg-purple-50 dark:bg-purple-500/12 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-500/25 hover:bg-purple-100/80"
+                    : "bg-slate-100 dark:bg-zinc-800/75 text-slate-500 dark:text-zinc-400 border-slate-200/80 dark:border-zinc-700/60 hover:text-[var(--text-primary)]"
+                )}
+              >
+                <Bot className="w-3 h-3" />
+                <span>自动子智能体</span>
+              </button>
+
+              {/* Default Enter Behavior while Running: Interject vs Queue */}
               {activeThread && (
                 <button
                   type="button"
-                  title="运行中发送新消息的行为：Steer (实时打断纠偏) vs Queue (排队顺序执行)"
+                  title="运行中按回车键的默认行为：立即插话 (保留上下文实时介入) vs 排队 (当前轮次结束后执行)"
                   onClick={() =>
                     updateThreadMeta(activeThread.id, {
                       follow_up_behavior:
-                        followUpBehavior === "steer" ? "queue" : "steer",
+                        followUpBehavior === "queue" ? "steer" : "queue",
                     })
                   }
-                  className="h-7 inline-flex items-center gap-1 px-2.5 rounded-full text-[11.5px] font-medium bg-zinc-200/55 dark:bg-zinc-800/75 hover:bg-zinc-200/90 dark:hover:bg-zinc-800 text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent transition-all cursor-pointer"
+                  className="h-7 inline-flex items-center gap-1 px-2.5 rounded-full text-[11.5px] font-semibold bg-slate-100 dark:bg-zinc-800/80 hover:bg-slate-200/80 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-zinc-700/60 transition-all cursor-pointer"
                 >
-                  {followUpBehavior === "steer" ? (
+                  {followUpBehavior !== "queue" ? (
                     <>
                       <Zap className="w-3 h-3 text-amber-500" />
-                      <span>Steer</span>
+                      <span>回车: 插话</span>
                     </>
                   ) : (
                     <>
                       <ListOrdered className="w-3 h-3 text-blue-500" />
-                      <span>Queue</span>
+                      <span>回车: 排队</span>
                     </>
                   )}
                 </button>
@@ -596,27 +769,83 @@ export const Composer: React.FC = () => {
                 <Mic className="w-3.5 h-3.5" />
               </button>
 
-              {isRunning && !text.trim() ? (
-                <button
-                  title="中断当前轮次 (Esc)"
-                  onClick={() => cancelActiveTurn()}
-                  className="ml-1 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium bg-red-500/15 text-red-500 hover:bg-red-500/25 transition-colors"
-                >
-                  <Square className="w-3 h-3 fill-current" />
-                  Stop
-                </button>
+              {isRunning ? (
+                !text.trim() && attachments.length === 0 ? (
+                  <div className="ml-1 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      title="在 Agent 运行时随时插入补充指令"
+                      onClick={() => textareaRef.current?.focus()}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold bg-amber-100/90 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 hover:bg-amber-200/80 dark:hover:bg-amber-500/25 border border-amber-300/80 dark:border-amber-500/30 transition-colors cursor-pointer"
+                    >
+                      <Zap className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                      插话
+                    </button>
+                    <button
+                      type="button"
+                      title="中断当前轮次 (Cmd/Ctrl+.)"
+                      onClick={() => cancelActiveTurn()}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold bg-red-50 dark:bg-red-500/12 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-500/22 border border-red-200/80 dark:border-red-500/25 transition-colors cursor-pointer"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      停止
+                    </button>
+                  </div>
+                ) : (
+                  <div className="ml-1 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={sideQuestionBusy || !text.trim()}
+                      title="旁白快问：并行只读解答你的疑问，绝不打断当前正在执行的任务 (Alt+Enter)"
+                      onClick={handleSideQuestion}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold bg-indigo-50 dark:bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100/90 dark:hover:bg-indigo-500/22 border border-indigo-200 dark:border-indigo-500/25 disabled:opacity-40 transition-colors cursor-pointer"
+                    >
+                      {sideQuestionBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <MessageCircleQuestion className="w-3.5 h-3.5" />
+                      )}
+                      旁白快问
+                    </button>
+
+                    <button
+                      type="button"
+                      title="排入队列：等待当前轮次完成后自动依次执行"
+                      onClick={() => handleSubmit("queue")}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200/85 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 border border-slate-200/80 dark:border-zinc-700 transition-colors cursor-pointer"
+                    >
+                      <ListOrdered className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      排队
+                    </button>
+
+                    <button
+                      type="button"
+                      title="立即插话：保存当前已完成进度并保持同一会话上下文，立即转向执行此指令"
+                      onClick={() => handleSubmit("interject")}
+                      className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-xs transition-colors cursor-pointer"
+                    >
+                      <Zap className="w-3.5 h-3.5 fill-current" />
+                      立即插话
+                    </button>
+
+                    <button
+                      type="button"
+                      title="直接停止当前轮次"
+                      onClick={() => cancelActiveTurn()}
+                      className="p-1.5 rounded-full text-red-500 hover:bg-red-500/15 transition-colors cursor-pointer"
+                    >
+                      <Square className="w-3.5 h-3.5 fill-current" />
+                    </button>
+                  </div>
+                )
               ) : (
                 <button
                   disabled={!text.trim() && attachments.length === 0}
                   onClick={() => handleSubmit()}
-                  className="ml-1 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white shadow-sm transition-colors"
+                  className="ml-1 inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white shadow-xs transition-colors cursor-pointer"
                 >
                   <ArrowUp className="w-3.5 h-3.5" />
-                  {isRunning
-                    ? followUpBehavior === "steer"
-                      ? "Steer"
-                      : "Queue"
-                    : "Send"}
+                  发送
                 </button>
               )}
             </div>

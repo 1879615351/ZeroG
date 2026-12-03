@@ -6,9 +6,8 @@ import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
 import { markdown } from "@codemirror/lang-markdown";
 import { python } from "@codemirror/lang-python";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { MarkdownRenderer } from "@/components/common/MarkdownRenderer";
 import {
   ArrowLeft,
   AtSign,
@@ -25,6 +24,7 @@ import {
   FolderOpen,
   FolderTree,
   GitBranch,
+  PanelLeftOpen,
   RefreshCw,
   Save,
   Search,
@@ -33,6 +33,10 @@ import {
 import { useAppStore } from "@/stores/useAppStore";
 import { api } from "@/lib/api";
 import { cn, formatBytes } from "@/lib/utils";
+import {
+  WindowControls,
+  handleWindowHeaderMouseDown,
+} from "@/components/layout/WindowControls";
 import type { RepoFileDetailDto, RepoTreeEntryDto } from "@/lib/types";
 
 function languageForFile(path: string) {
@@ -70,6 +74,8 @@ interface OpenFileTab {
 export const RepoExplorerPage: React.FC = () => {
   const {
     theme,
+    sidebarOpen,
+    toggleSidebar,
     cliEnv,
     projects,
     threads,
@@ -100,6 +106,7 @@ export const RepoExplorerPage: React.FC = () => {
 
   const [tabs, setTabs] = useState<OpenFileTab[]>([]);
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
+  const [treeWidth, setTreeWidth] = useState<number>(290);
 
   const loadDirectory = async (relDir: string) => {
     if (!currentCwd) return;
@@ -159,9 +166,7 @@ export const RepoExplorerPage: React.FC = () => {
     }
     try {
       const detail = await api.getRepoFileDetail(currentCwd, relPath);
-      const isMd =
-        relPath.toLowerCase().endsWith(".md") ||
-        relPath.toLowerCase().endsWith(".mdx");
+      const isMd = /\.(md|mdx|markdown)$/i.test(relPath);
       const newTab: OpenFileTab = {
         relPath,
         detail,
@@ -330,15 +335,45 @@ export const RepoExplorerPage: React.FC = () => {
   };
 
   const availableEditors = (cliEnv?.editors || []).filter((e) => e.available);
-  const isMdFile =
-    activeTab?.relPath.toLowerCase().endsWith(".md") ||
-    activeTab?.relPath.toLowerCase().endsWith(".mdx");
+  const isMdFile = activeTab ? /\.(md|mdx|markdown)$/i.test(activeTab.relPath) : false;
+
+  const handleResizeTree = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = treeWidth;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    const onMove = (ev: MouseEvent) => {
+      setTreeWidth(Math.max(200, Math.min(520, startW + (ev.clientX - startX))));
+    };
+    const onUp = () => {
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
 
   return (
     <div className="flex-1 h-full flex flex-col bg-[var(--bg-canvas)] overflow-hidden">
       {/* Top Explorer Header */}
-      <header className="h-12 px-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
+      <header
+        data-tauri-drag-region
+        onMouseDown={handleWindowHeaderMouseDown}
+        className="h-[52px] px-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0 select-none"
+      >
         <div className="flex items-center gap-2.5 min-w-0">
+          {!sidebarOpen && (
+            <button
+              onClick={() => toggleSidebar(true)}
+              title="展开左侧边栏 (Cmd/Ctrl+B)"
+              className="p-1.5 rounded-lg bg-blue-500/12 text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 shrink-0 cursor-pointer"
+            >
+              <PanelLeftOpen className="w-4 h-4" />
+            </button>
+          )}
           <button
             onClick={() => setCenterView("thread")}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-zinc-200/70 dark:bg-zinc-800 hover:bg-zinc-300/70 dark:hover:bg-zinc-700 text-[var(--text-primary)] shrink-0"
@@ -419,13 +454,24 @@ export const RepoExplorerPage: React.FC = () => {
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
+
+          <WindowControls />
         </div>
       </header>
 
       {/* Main Split Body: Left Tree + Right Multi-Tab Viewer/Editor */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left Directory Tree & Search */}
-        <aside className="w-[290px] shrink-0 h-full flex flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)]">
+        <aside
+          style={{ width: `${treeWidth}px` }}
+          className="relative shrink-0 h-full flex flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)]"
+        >
+          <div
+            onMouseDown={handleResizeTree}
+            onDoubleClick={() => setTreeWidth(290)}
+            title="拖拽调节目录树宽度（双击恢复默认）"
+            className="absolute top-0 -right-1 w-2 h-full cursor-col-resize hover:bg-blue-500/40 active:bg-blue-500 transition-colors z-20"
+          />
           <div className="p-2 border-b border-[var(--border-subtle)]">
             <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
               <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
@@ -642,10 +688,11 @@ export const RepoExplorerPage: React.FC = () => {
                     </button>
                   </div>
                 ) : isMdFile && activeTab.previewMarkdown ? (
-                  <div className="max-w-4xl mx-auto p-6 prose prose-sm dark:prose-invert prose-pre:bg-zinc-950 prose-pre:border prose-pre:border-zinc-800 prose-code:font-mono-code">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                      {activeTab.draftContent}
-                    </ReactMarkdown>
+                  <div className="max-w-4xl mx-auto p-6">
+                    <MarkdownRenderer
+                      content={activeTab.draftContent}
+                      className="text-[13.5px] leading-relaxed"
+                    />
                   </div>
                 ) : (
                   <div className="h-full text-xs">

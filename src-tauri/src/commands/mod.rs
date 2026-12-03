@@ -27,15 +27,18 @@ use crate::git::{
     ReferencedFileSnapshotDto, RepoFileDetailDto, RepoTreeEntryDto,
 };
 use crate::platform::{
-    canonicalize_safe, detect_cli_environment as probe_env, normalize_path,
-    open_in_external_editor as launch_editor, CliEnvironmentStatus,
+    canonicalize_safe, check_agy_cli_update_status, detect_cli_environment as probe_env,
+    normalize_path, open_in_external_editor as launch_editor, AgyUpdateStatusDto,
+    CliEnvironmentStatus,
 };
+use crate::agent::supervisor::{GlobalMemorySummaryResultDto, SideQuestionAnswerDto};
 use crate::pty::PtySessionInfo;
 use crate::scheduler::AutomationScheduler;
+use crate::ssh::{manage_remote_agy_cli, probe_ssh_connection, SshProbeResultDto};
 use crate::state::AppState;
 use crate::storage::models::{
-    Automation, AutomationRun, MessageRecord, Project, ReviewComment, SearchHit, Thread,
-    WorktreeRecord,
+    Automation, AutomationRun, MessageRecord, Project, ReviewComment, SearchHit, SshHostRecord,
+    Thread, WorktreeRecord,
 };
 use crate::storage::SqliteStore;
 use notify::{Event, RecursiveMode, Watcher};
@@ -59,6 +62,29 @@ fn err_str(e: impl std::fmt::Display) -> String {
 pub async fn detect_cli_environment(state: State<'_, AppState>) -> CmdResult<CliEnvironmentStatus> {
     let custom = state.supervisor.get_custom_agy_bin();
     Ok(probe_env(custom.as_deref()))
+}
+
+#[tauri::command]
+pub async fn check_agy_update_status(
+    state: State<'_, AppState>,
+) -> CmdResult<AgyUpdateStatusDto> {
+    let custom = state.supervisor.get_custom_agy_bin();
+    Ok(check_agy_cli_update_status(custom.as_deref()).await)
+}
+
+#[tauri::command]
+pub async fn run_local_agy_update(
+    state: State<'_, AppState>,
+) -> CmdResult<AgyUpdateStatusDto> {
+    let custom = state.supervisor.get_custom_agy_bin();
+    let _ = crate::agent::control_plane::run_agy_subcommand_timeout(
+        custom.as_deref(),
+        &["update"],
+        120,
+    )
+    .await
+    .map_err(err_str)?;
+    Ok(check_agy_cli_update_status(custom.as_deref()).await)
 }
 
 #[tauri::command]
@@ -255,6 +281,7 @@ pub async fn popout_thread_window(
         .title(format!("ZeroG — {title}"))
         .inner_size(980.0, 760.0)
         .min_inner_size(640.0, 500.0)
+        .decorations(false)
         .build()
         .map_err(err_str)?;
     Ok(())
@@ -384,13 +411,26 @@ pub async fn create_thread(
         .map_err(err_str)?
         .ok_or_else(|| "项目不存在".to_string())?;
 
-    let env_type = req.env_type.unwrap_or_else(|| "local".to_string());
+    let is_ssh_project = project.settings_json.get("sshHostId").is_some();
+    let env_type = if is_ssh_project {
+        "ssh".to_string()
+    } else {
+        req.env_type.unwrap_or_else(|| "local".to_string())
+    };
     let title = req
         .title
         .filter(|t| !t.trim().is_empty())
         .unwrap_or_else(|| "New Thread".to_string());
 
-    let (cwd, wt_id, wt_branch) = if env_type == "worktree" {
+    let (cwd, wt_id, wt_branch) = if env_type == "ssh" {
+        let remote_dir = project
+            .settings_json
+            .get("remoteWorkdir")
+            .and_then(|v| v.as_str())
+            .unwrap_or("~")
+            .to_string();
+        (remote_dir, None, None)
+    } else if env_type == "worktree" {
         let store_cl = state.store.clone();
         let wt_base = state.worktrees_dir.clone();
         let proj_cl = project.clone();
@@ -407,7 +447,7 @@ pub async fn create_thread(
         (project.root_path.clone(), None, None)
     };
 
-    let driver_kind = if env_type == "remote" {
+    let driver_kind = if env_type == "remote" || env_type == "ssh" {
         "stream_json".to_string()
     } else {
         "acp".to_string()
@@ -513,6 +553,7 @@ pub struct SendPromptReq {
     #[serde(default)]
     pub attachments: Vec<PromptAttachment>,
     pub override_behavior: Option<String>,
+    pub auto_subagents: Option<bool>,
 }
 
 #[tauri::command]
@@ -530,6 +571,7 @@ pub async fn send_prompt(
             req.text,
             req.attachments,
             req.override_behavior,
+            req.auto_subagents,
             Some(on_stream),
         )
         .await
@@ -622,10 +664,278 @@ pub async fn search_all(state: State<'_, AppState>, query: String) -> CmdResult<
     state.store.search(&query, 30).map_err(err_str)
 }
 
+#[tauri::command]
+pub async fn ask_side_question(
+    state: State<'_, AppState>,
+    thread_id: String,
+    question: String,
+) -> CmdResult<SideQuestionAnswerDto> {
+    state
+        .supervisor
+        .ask_side_question(&thread_id, &question)
+        .await
+        .map_err(err_str)
+}
+
+// ---------------- SSH Remote Connections & Host Memory ----------------
+
+#[derive(Debug, Deserialize)]
+pub struct UpsertSshHostReq {
+    pub id: Option<String>,
+    pub label: String,
+    pub host: String,
+    pub port: Option<u16>,
+    pub username: Option<String>,
+    pub identity_file: Option<String>,
+    pub remote_workdir: Option<String>,
+    pub extra_args: Option<String>,
+}
+
+#[tauri::command]
+pub async fn list_ssh_hosts(state: State<'_, AppState>) -> CmdResult<Vec<SshHostRecord>> {
+    state.store.list_ssh_hosts().map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn upsert_ssh_host(
+    state: State<'_, AppState>,
+    req: UpsertSshHostReq,
+) -> CmdResult<SshHostRecord> {
+    let label = req.label.trim().to_string();
+    let host = req.host.trim().to_string();
+    if label.is_empty() || host.is_empty() {
+        return Err("SSH 主机名称与地址不能为空".to_string());
+    }
+    let now = SqliteStore::now_ms();
+    let existing = req
+        .id
+        .as_deref()
+        .and_then(|id| state.store.get_ssh_host(id).ok().flatten());
+    let rec = SshHostRecord {
+        id: existing
+            .as_ref()
+            .map(|e| e.id.clone())
+            .unwrap_or_else(SqliteStore::new_id),
+        label,
+        host,
+        port: req.port.filter(|p| *p > 0).unwrap_or(22),
+        username: req.username.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        identity_file: req
+            .identity_file
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        remote_workdir: req
+            .remote_workdir
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "~".to_string()),
+        extra_args: req
+            .extra_args
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        last_connected_at: existing.as_ref().and_then(|e| e.last_connected_at),
+        created_at: existing.map(|e| e.created_at).unwrap_or(now),
+        updated_at: now,
+    };
+    state.store.upsert_ssh_host(&rec).map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn delete_ssh_host(state: State<'_, AppState>, host_id: String) -> CmdResult<()> {
+    state.store.delete_ssh_host(&host_id).map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn test_ssh_host(
+    state: State<'_, AppState>,
+    host_id: String,
+) -> CmdResult<SshProbeResultDto> {
+    let host = state
+        .store
+        .get_ssh_host(&host_id)
+        .map_err(err_str)?
+        .ok_or_else(|| "SSH 主机记录不存在".to_string())?;
+    let res = probe_ssh_connection(&host).await.map_err(err_str)?;
+    if res.reachable {
+        let _ = state.store.touch_ssh_host_connected(&host.id);
+    }
+    Ok(res)
+}
+
+#[derive(Debug, Serialize)]
+pub struct OpenSshWorkspaceDto {
+    pub project: Project,
+    pub thread: Thread,
+}
+
+#[tauri::command]
+pub async fn open_ssh_workspace(
+    state: State<'_, AppState>,
+    host_id: String,
+) -> CmdResult<OpenSshWorkspaceDto> {
+    let host = state
+        .store
+        .get_ssh_host(&host_id)
+        .map_err(err_str)?
+        .ok_or_else(|| "SSH 主机记录不存在".to_string())?;
+    let _ = state.store.touch_ssh_host_connected(&host.id);
+
+    let user_prefix = host
+        .username
+        .as_deref()
+        .map(|u| format!("{u}@"))
+        .unwrap_or_default();
+    let virtual_root = format!(
+        "ssh://{}{}:{}{}",
+        user_prefix,
+        host.host,
+        host.port,
+        if host.remote_workdir.starts_with('/') {
+            host.remote_workdir.clone()
+        } else {
+            format!("/{}", host.remote_workdir)
+        }
+    );
+    let proj_name = format!("SSH • {}", host.label);
+    let proj = state
+        .store
+        .add_or_get_project(&proj_name, &virtual_root, Some("main"))
+        .map_err(err_str)?;
+
+    let mut settings_obj = proj
+        .settings_json
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    settings_obj.insert("sshHostId".to_string(), Value::String(host.id.clone()));
+    settings_obj.insert(
+        "remoteWorkdir".to_string(),
+        Value::String(host.remote_workdir.clone()),
+    );
+    let updated_proj = state
+        .store
+        .update_project(
+            &proj.id,
+            Some(&proj_name),
+            None,
+            Some(&Value::Object(settings_obj)),
+            Some(true),
+        )
+        .map_err(err_str)?;
+
+    // Reuse latest active thread on this SSH project or create a fresh one
+    let existing_thread = state
+        .store
+        .list_threads(false)
+        .map_err(err_str)?
+        .into_iter()
+        .find(|t| t.project_id == updated_proj.id);
+
+    let thread = if let Some(t) = existing_thread {
+        t
+    } else {
+        let now = SqliteStore::now_ms();
+        state
+            .store
+            .create_thread(&Thread {
+                id: SqliteStore::new_id(),
+                project_id: updated_proj.id.clone(),
+                title: format!("{} 远程会话", host.label),
+                env_type: "ssh".to_string(),
+                cwd: host.remote_workdir.clone(),
+                worktree_id: None,
+                worktree_branch: None,
+                driver_kind: "stream_json".to_string(),
+                external_session_id: None,
+                model: Some("gemini-4-carbon".to_string()),
+                effort: Some("high".to_string()),
+                agent_mode: "auto".to_string(),
+                agent_profile: None,
+                sandbox_enabled: true,
+                follow_up_behavior: "steer".to_string(),
+                status: "idle".to_string(),
+                has_unread: false,
+                is_pinned: false,
+                is_archived: false,
+                automation_run_id: None,
+                last_active_at: now,
+                created_at: now,
+            })
+            .map_err(err_str)?
+    };
+
+    Ok(OpenSshWorkspaceDto {
+        project: updated_proj,
+        thread,
+    })
+}
+
+#[tauri::command]
+pub async fn manage_ssh_remote_agy(
+    state: State<'_, AppState>,
+    host_id: String,
+    action: String,
+) -> CmdResult<SshProbeResultDto> {
+    let host = state
+        .store
+        .get_ssh_host(&host_id)
+        .map_err(err_str)?
+        .ok_or_else(|| "SSH 主机记录不存在".to_string())?;
+    let res = manage_remote_agy_cli(&host, &action)
+        .await
+        .map_err(err_str)?;
+    let _ = state.store.touch_ssh_host_connected(&host.id);
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn pty_spawn_ssh(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    host_id: String,
+    thread_id: Option<String>,
+    initial_command: Option<String>,
+    cols: u16,
+    rows: u16,
+    on_data: Channel<String>,
+) -> CmdResult<PtySessionInfo> {
+    let host = state
+        .store
+        .get_ssh_host(&host_id)
+        .map_err(err_str)?
+        .ok_or_else(|| "SSH 主机记录不存在".to_string())?;
+    let _ = state.store.touch_ssh_host_connected(&host.id);
+    state
+        .pty
+        .spawn_ssh_session(
+            app,
+            thread_id.as_deref().unwrap_or("ssh"),
+            &host,
+            initial_command.as_deref(),
+            cols,
+            rows,
+            on_data,
+        )
+        .map_err(err_str)
+}
+
 // ---------------- Git, Worktree & Diff Inspector ----------------
 
 #[tauri::command]
 pub async fn get_git_status(cwd: String) -> CmdResult<GitRepoStatus> {
+    if cwd.starts_with("ssh://") || !Path::new(&cwd).is_dir() {
+        return Ok(GitRepoStatus {
+            is_git_repo: false,
+            current_branch: "remote".to_string(),
+            head_short: None,
+            branches: vec![],
+            changed_files: vec![],
+            total_additions: 0,
+            total_deletions: 0,
+            ahead: 0,
+            behind: 0,
+        });
+    }
     tauri::async_runtime::spawn_blocking(move || get_repo_status(Path::new(&cwd)))
         .await
         .map_err(err_str)?
@@ -640,6 +950,9 @@ pub async fn get_git_diff(
     turn_base_ref: Option<String>,
     filter_file: Option<String>,
 ) -> CmdResult<Vec<FileDiffDto>> {
+    if cwd.starts_with("ssh://") || !Path::new(&cwd).is_dir() {
+        return Ok(Vec::new());
+    }
     tauri::async_runtime::spawn_blocking(move || {
         compute_diffs(
             Path::new(&cwd),
@@ -1306,4 +1619,28 @@ pub async fn save_memory_snapshot(
         final_priv.as_deref(),
     )
     .map_err(err_str)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SummarizeGlobalMemoryReq {
+    pub thread_id: Option<String>,
+    pub custom_focus: Option<String>,
+    #[serde(default)]
+    pub apply_immediately: bool,
+}
+
+#[tauri::command]
+pub async fn summarize_global_memory(
+    state: State<'_, AppState>,
+    req: SummarizeGlobalMemoryReq,
+) -> CmdResult<GlobalMemorySummaryResultDto> {
+    state
+        .supervisor
+        .summarize_global_memory_with_agent(
+            req.thread_id.as_deref(),
+            req.custom_focus.as_deref(),
+            req.apply_immediately,
+        )
+        .await
+        .map_err(err_str)
 }

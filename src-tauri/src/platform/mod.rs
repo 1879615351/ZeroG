@@ -33,6 +33,22 @@ pub struct CliEnvironmentStatus {
     pub hydrated_path: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgyUpdateStatusDto {
+    /// `"missing"` | `"update_available"` | `"up_to_date"` | `"installed_offline"`
+    pub state: String,
+    pub agy_found: bool,
+    pub agy_path: Option<String>,
+    pub installed_version: Option<String>,
+    pub latest_version: Option<String>,
+    pub update_available: bool,
+    pub release_notes: Option<String>,
+    pub install_command: String,
+    pub update_command: String,
+    pub docs_url: String,
+    pub checked_at: i64,
+}
+
 /// Normalize paths across macOS/Linux/Windows (strips Windows `\\?\` extended-length prefix).
 pub fn normalize_path(path: &Path) -> String {
     let raw = path.to_string_lossy().to_string();
@@ -325,4 +341,180 @@ pub fn open_in_external_editor(editor_id: &str, target_path: &Path) -> anyhow::R
         .env("PATH", get_hydrated_path())
         .spawn()?;
     Ok(())
+}
+
+pub fn extract_semver_string(raw: &str) -> Option<String> {
+    for token in raw.split(|c: char| !c.is_ascii_digit() && c != '.') {
+        let trimmed = token.trim_matches('.');
+        let parts: Vec<&str> = trimmed.split('.').collect();
+        if parts.len() >= 3
+            && parts[0].parse::<u32>().is_ok()
+            && parts[1].parse::<u32>().is_ok()
+            && parts[2].parse::<u32>().is_ok()
+        {
+            return Some(format!("{}.{}.{}", parts[0], parts[1], parts[2]));
+        }
+    }
+    None
+}
+
+pub fn parse_semver_tuple(ver: &str) -> Option<(u32, u32, u32)> {
+    let clean = extract_semver_string(ver)?;
+    let mut parts = clean.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next()?.parse::<u32>().ok()?;
+    let patch = parts.next()?.parse::<u32>().ok()?;
+    Some((major, minor, patch))
+}
+
+/// Parses `## Antigravity CLI` section (or top release heading) from official `changelog.md`.
+pub fn parse_latest_cli_from_changelog(md: &str) -> (Option<String>, Option<String>) {
+    let slice = if let Some(idx) = md.find("## Antigravity CLI") {
+        let after = &md[idx + "## Antigravity CLI".len()..];
+        if let Some(next_h2) = after.find("\n## ") {
+            &after[..next_h2]
+        } else {
+            after
+        }
+    } else {
+        md
+    };
+
+    let mut latest_ver: Option<String> = None;
+    let mut notes_lines: Vec<String> = Vec::new();
+    let mut collecting_notes = false;
+
+    for line in slice.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("### ") || trimmed.starts_with("## ") {
+            if collecting_notes {
+                break;
+            }
+            if let Some(ver) = extract_semver_string(trimmed) {
+                latest_ver = Some(ver);
+                collecting_notes = true;
+                continue;
+            }
+        } else if collecting_notes {
+            if !trimmed.is_empty() && notes_lines.len() < 8 {
+                notes_lines.push(trimmed.to_string());
+            }
+        }
+    }
+
+    let notes = if notes_lines.is_empty() {
+        None
+    } else {
+        Some(notes_lines.join("\n"))
+    };
+    (latest_ver, notes)
+}
+
+pub fn recommended_agy_install_command_for_os(os: &str) -> String {
+    if os.eq_ignore_ascii_case("windows") {
+        "irm https://antigravity.google/cli/install.ps1 | iex".to_string()
+    } else {
+        "curl -fsSL https://antigravity.google/cli/install.sh | bash".to_string()
+    }
+}
+
+pub async fn check_agy_cli_update_status(custom_agy_path: Option<&str>) -> AgyUpdateStatusDto {
+    let env_status = detect_cli_environment(custom_agy_path);
+    let installed_version = env_status
+        .agy_version
+        .as_deref()
+        .and_then(extract_semver_string)
+        .or(env_status.agy_version.clone());
+
+    let install_command = recommended_agy_install_command_for_os(&env_status.os);
+    let update_command = "agy update".to_string();
+    let docs_url = "https://antigravity.google/docs/getting-started".to_string();
+
+    // Fetch latest official CLI changelog markdown (with short timeout so startup never blocks)
+    let mut changelog_md: Option<String> = None;
+    if let Some(curl_bin) = find_executable("curl") {
+        if let Ok(Ok(out)) = tokio::time::timeout(
+            std::time::Duration::from_secs(6),
+            tokio::process::Command::new(curl_bin)
+                .args([
+                    "-fsSL",
+                    "--max-time",
+                    "5",
+                    "https://antigravity.google/docs/changelog.md",
+                ])
+                .output(),
+        )
+        .await
+        {
+            if out.status.success() && !out.stdout.is_empty() {
+                changelog_md = Some(String::from_utf8_lossy(&out.stdout).to_string());
+            }
+        }
+    }
+
+    // Fallback to local cached CHANGELOG.md if offline
+    if changelog_md.is_none() {
+        if let Some(home) = dirs::home_dir() {
+            let cache_file = home
+                .join(".gemini")
+                .join("antigravity-cli")
+                .join("cache")
+                .join("CHANGELOG.md");
+            if let Ok(cached) = tokio::fs::read_to_string(cache_file).await {
+                if !cached.trim().is_empty() {
+                    changelog_md = Some(cached);
+                }
+            }
+        }
+    }
+
+    let (latest_version, release_notes) = changelog_md
+        .as_deref()
+        .map(parse_latest_cli_from_changelog)
+        .unwrap_or((None, None));
+
+    let mut update_available = false;
+    let state = if !env_status.agy_found {
+        "missing".to_string()
+    } else if let (Some(inst), Some(lat)) = (
+        installed_version.as_deref().and_then(parse_semver_tuple),
+        latest_version.as_deref().and_then(parse_semver_tuple),
+    ) {
+        if lat > inst {
+            update_available = true;
+            "update_available".to_string()
+        } else {
+            "up_to_date".to_string()
+        }
+    } else {
+        "installed_offline".to_string()
+    };
+
+    AgyUpdateStatusDto {
+        state,
+        agy_found: env_status.agy_found,
+        agy_path: env_status.agy_path,
+        installed_version,
+        latest_version,
+        update_available,
+        release_notes,
+        install_command,
+        update_command,
+        docs_url,
+        checked_at: crate::storage::SqliteStore::now_ms(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_cli_changelog_and_compares_semver() {
+        let sample = "# Changelog\n\n## Antigravity App\n### 2.1.0\n- App feature\n\n## Antigravity CLI\n### 1.5.24 (2026-12-01)\n- Faster ACP session resume\n- Improved subagent parallelism\n\n### 1.5.21\n- Earlier fix\n";
+        let (ver, notes) = parse_latest_cli_from_changelog(sample);
+        assert_eq!(ver.as_deref(), Some("1.5.24"));
+        assert!(notes.unwrap_or_default().contains("Faster ACP"));
+        assert!(parse_semver_tuple("1.5.24") > parse_semver_tuple("1.5.21"));
+    }
 }

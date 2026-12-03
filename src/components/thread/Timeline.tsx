@@ -1,6 +1,4 @@
 import React, { useEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
   AlertTriangle,
   Bot,
@@ -22,20 +20,19 @@ import {
   Terminal,
   Wrench,
   XCircle,
+  Zap,
 } from "lucide-react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "@/stores/useAppStore";
 import { api } from "@/lib/api";
-import { cn, isLikelyInlineFileRef, parseFileReference } from "@/lib/utils";
+import { cn, isLikelyInlineFileRef } from "@/lib/utils";
+import { MarkdownRenderer } from "@/components/common/MarkdownRenderer";
 import type {
   MessageRecord,
   PendingPermissionDto,
   PlanStep,
   ToolCallRecord,
 } from "@/lib/types";
-
-const InsidePreContext = React.createContext(false);
 
 function extractToolFilePath(tc: ToolCallRecord): string | null {
   if (tc.input_json && typeof tc.input_json === "object") {
@@ -65,47 +62,39 @@ function extractToolFilePath(tc: ToolCallRecord): string | null {
   return null;
 }
 
-function safeMarkdownUrlTransform(url: string): string {
-  const trimmed = url.trim();
-  if (/^(?:javascript|vbscript|data):/i.test(trimmed)) {
-    return "";
-  }
-  return trimmed;
-}
-
 const PlanChecklistCard: React.FC<{ steps: PlanStep[] }> = ({ steps }) => {
   if (!steps.length) return null;
   const doneCount = steps.filter((s) => s.status === "done").length;
   return (
-    <div className="my-2 rounded-xl bg-zinc-100/80 dark:bg-zinc-900/80 border border-[var(--border-subtle)] p-3 space-y-2">
-      <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
-        <span className="flex items-center gap-1.5">
-          <Sparkles className="w-3.5 h-3.5 text-blue-500" />
+    <div className="my-2.5 rounded-2xl bg-[#f8fafc] dark:bg-zinc-900/75 border border-slate-200/90 dark:border-zinc-800 p-3.5 space-y-2.5 shadow-2xs">
+      <div className="flex items-center justify-between text-xs">
+        <span className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-zinc-200">
+          <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
           Execution Plan
         </span>
-        <span className="font-mono-code text-[11px]">
+        <span className="font-mono-code text-[11.5px] text-slate-500 dark:text-zinc-400">
           {doneCount}/{steps.length} completed
         </span>
       </div>
-      <div className="space-y-1">
+      <div className="space-y-1.5">
         {steps.map((step, idx) => (
-          <div key={idx} className="flex items-center gap-2 text-xs">
+          <div key={idx} className="flex items-center gap-2 text-[12.5px]">
             {step.status === "done" ? (
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
             ) : step.status === "in_progress" ? (
-              <Loader2 className="w-3.5 h-3.5 text-blue-500 animate-spin shrink-0" />
+              <Loader2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 animate-spin shrink-0" />
             ) : step.status === "failed" ? (
               <XCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
             ) : (
-              <Circle className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <Circle className="w-3.5 h-3.5 text-slate-300 dark:text-zinc-600 shrink-0" />
             )}
             <span
               className={cn(
                 step.status === "done"
-                  ? "line-through text-zinc-400"
+                  ? "text-slate-500 dark:text-zinc-400"
                   : step.status === "in_progress"
-                  ? "text-[var(--text-primary)] font-medium"
-                  : "text-[var(--text-secondary)]"
+                  ? "text-slate-900 dark:text-zinc-100 font-bold"
+                  : "text-slate-600 dark:text-zinc-400"
               )}
             >
               {step.title}
@@ -143,21 +132,21 @@ const ToolCallsDisplay: React.FC<{ tools: ToolCallRecord[] }> = ({ tools }) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
 
   return (
-    <div className="my-2 space-y-1.5">
+    <div className="my-2 space-y-2">
       {groups.map((g) => {
         if (g.type === "explore_group" && g.items.length > 1) {
           const open = !!expandedIds[g.id];
           return (
             <div
               key={g.id}
-              className="rounded-lg border border-[var(--border-subtle)] bg-zinc-100/50 dark:bg-zinc-900/50 text-xs"
+              className="rounded-xl border border-slate-200/90 dark:border-zinc-800 bg-[#f8fafc] dark:bg-zinc-900/60 text-xs shadow-2xs overflow-hidden"
             >
               <button
                 onClick={() => toggle(g.id)}
-                className="w-full flex items-center justify-between px-2.5 py-1.5 text-zinc-500 hover:text-[var(--text-primary)]"
+                className="w-full flex items-center justify-between px-3 py-2 text-slate-600 dark:text-zinc-400 hover:text-[var(--text-primary)] hover:bg-slate-100/70 dark:hover:bg-zinc-800/40 transition-colors cursor-pointer"
               >
-                <span className="flex items-center gap-1.5">
-                  <FolderSearch className="w-3.5 h-3.5 text-blue-500" />
+                <span className="flex items-center gap-2 font-medium">
+                  <FolderSearch className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                   Explored {g.items.length} files / queries
                 </span>
                 {open ? (
@@ -167,7 +156,7 @@ const ToolCallsDisplay: React.FC<{ tools: ToolCallRecord[] }> = ({ tools }) => {
                 )}
               </button>
               {open && (
-                <div className="px-3 pb-2 pt-1 border-t border-[var(--border-subtle)] space-y-1 font-mono-code text-[11px] text-zinc-500">
+                <div className="px-3 pb-2.5 pt-1.5 border-t border-slate-200/80 dark:border-zinc-800 space-y-1 font-mono-code text-[11px] text-slate-500 dark:text-zinc-400">
                   {g.items.map((item) => {
                     const itemFile = extractToolFilePath(item);
                     return (
@@ -181,14 +170,14 @@ const ToolCallsDisplay: React.FC<{ tools: ToolCallRecord[] }> = ({ tools }) => {
                           }
                         }}
                         className={cn(
-                          "truncate flex items-center justify-between gap-2 rounded px-1 py-0.5",
+                          "truncate flex items-center justify-between gap-2 rounded-md px-1.5 py-0.5",
                           itemFile &&
-                            "cursor-pointer hover:bg-blue-500/10 hover:text-blue-500"
+                            "cursor-pointer hover:bg-blue-500/10 hover:text-blue-600 dark:hover:text-blue-400"
                         )}
                       >
                         <span className="truncate">• {item.title}</span>
                         {itemFile && (
-                          <span className="text-[10px] text-blue-500 shrink-0">
+                          <span className="px-2 py-0.2 rounded-full text-[10px] font-sans font-semibold bg-blue-100/90 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 shrink-0">
                             查看文件
                           </span>
                         )}
@@ -219,33 +208,51 @@ const ToolCallsDisplay: React.FC<{ tools: ToolCallRecord[] }> = ({ tools }) => {
           <div
             key={tc.id}
             className={cn(
-              "rounded-lg border text-xs overflow-hidden",
+              "rounded-xl border text-xs overflow-hidden shadow-2xs",
               isSubagent
-                ? "border-purple-500/35 bg-purple-500/8"
-                : "border-[var(--border-subtle)] bg-zinc-100/60 dark:bg-zinc-900/60"
+                ? "border-purple-200/95 dark:border-purple-500/35 bg-[#faf5ff] dark:bg-purple-500/10"
+                : "border-slate-200/90 dark:border-zinc-800 bg-[#f8fafc] dark:bg-zinc-900/60"
             )}
           >
             <button
               onClick={() => toggle(tc.id)}
-              className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 hover:bg-zinc-200/40 dark:hover:bg-zinc-800/50 transition-colors"
+              className={cn(
+                "w-full flex items-center justify-between gap-2 px-3 py-2 transition-colors cursor-pointer",
+                isSubagent
+                  ? "hover:bg-purple-100/50 dark:hover:bg-purple-500/15"
+                  : "hover:bg-slate-100/80 dark:hover:bg-zinc-800/50"
+              )}
             >
               <div className="flex items-center gap-2 min-w-0">
                 <Icon
                   className={cn(
                     "w-3.5 h-3.5 shrink-0",
-                    isSubagent ? "text-purple-500" : "text-blue-500"
+                    isSubagent
+                      ? "text-purple-600 dark:text-purple-400"
+                      : tc.kind === "edit"
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-blue-600 dark:text-blue-400"
                   )}
                 />
-                <span className="font-mono-code text-[12px] truncate text-[var(--text-primary)]">
+                <span
+                  className={cn(
+                    "text-[12.5px] truncate",
+                    isSubagent
+                      ? "font-semibold text-purple-800 dark:text-purple-200"
+                      : "font-mono-code font-medium text-slate-800 dark:text-zinc-200"
+                  )}
+                >
                   {tc.title}
                 </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
                 {isSubagent && (
                   <span
                     onClick={(e) => {
                       e.stopPropagation();
                       useAppStore.getState().setRightPaneTab("subagents");
                     }}
-                    className="px-1.5 py-0.2 rounded text-[10px] bg-purple-500/15 text-purple-500 hover:bg-purple-500/25"
+                    className="px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 hover:bg-purple-200/80 dark:hover:bg-purple-500/30 transition-colors"
                   >
                     面板详情
                   </span>
@@ -260,41 +267,39 @@ const ToolCallsDisplay: React.FC<{ tools: ToolCallRecord[] }> = ({ tools }) => {
                     }}
                     title={`在右侧打开 ${toolFile}`}
                     className={cn(
-                      "inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-medium shrink-0 transition-colors",
+                      "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold shrink-0 transition-colors",
                       tc.kind === "edit"
-                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25"
-                        : "bg-blue-500/12 text-blue-500 hover:bg-blue-500/20"
+                        ? "bg-emerald-100/95 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-200/85"
+                        : "bg-blue-100/90 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 hover:bg-blue-200/85"
                     )}
                   >
                     {tc.kind === "edit" ? "查看变更" : "查看内容"}
                   </span>
                 )}
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
                 {tc.status === "running" ? (
-                  <Loader2 className="w-3.5 h-3.5 text-blue-500 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 animate-spin" />
                 ) : tc.status === "failed" ? (
                   <XCircle className="w-3.5 h-3.5 text-red-500" />
                 ) : (
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                 )}
                 {open ? (
-                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                 ) : (
-                  <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
                 )}
               </div>
             </button>
 
             {open && (tc.input_json || tc.output_text) && (
-              <div className="px-3 py-2 border-t border-[var(--border-subtle)] bg-zinc-950 text-zinc-200 font-mono-code text-[11px] space-y-1.5 max-h-60 overflow-y-auto select-text">
+              <div className="px-3 py-2 border-t border-[var(--border-subtle)] bg-[var(--bg-code-block)] text-[var(--text-primary)] font-mono-code text-[11px] space-y-1.5 max-h-60 overflow-y-auto select-text">
                 {tc.input_json !== null && tc.input_json !== undefined && (
-                  <pre className="whitespace-pre-wrap text-zinc-400">
+                  <pre className="whitespace-pre-wrap text-[var(--text-secondary)]">
                     {JSON.stringify(tc.input_json, null, 2)}
                   </pre>
                 )}
                 {tc.output_text && (
-                  <pre className="whitespace-pre-wrap text-zinc-200">
+                  <pre className="whitespace-pre-wrap text-[var(--text-primary)]">
                     {tc.output_text}
                   </pre>
                 )}
@@ -343,7 +348,7 @@ const PermissionGateCard: React.FC<{ perm: PendingPermissionDto }> = ({ perm }) 
             {perm.summary}
           </div>
           {perm.raw_target && perm.raw_target !== perm.summary && (
-            <pre className="p-2 rounded-lg bg-zinc-950 text-zinc-200 font-mono-code text-[11px] overflow-x-auto">
+            <pre className="p-2 rounded-lg bg-[var(--bg-code-block)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono-code text-[11px] overflow-x-auto">
               {perm.raw_target}
             </pre>
           )}
@@ -377,6 +382,7 @@ const PermissionGateCard: React.FC<{ perm: PendingPermissionDto }> = ({ perm }) 
 export const Timeline: React.FC = () => {
   const {
     cliEnv,
+    agyUpdateStatus,
     projects,
     threads,
     activeThreadId,
@@ -385,7 +391,7 @@ export const Timeline: React.FC = () => {
     createNewThread,
     sendPrompt,
     setDiffMode,
-    setRightPaneTab,
+    setAgySetupModalOpen,
     openReferencedFile,
     selectThread,
     showToast,
@@ -448,20 +454,45 @@ export const Timeline: React.FC = () => {
   return (
     <div className="flex-1 overflow-y-auto px-4 py-4 select-text">
       <div className="max-w-4xl mx-auto space-y-5">
-        {/* CLI Missing Onboarding Warning */}
-        {cliEnv && !cliEnv.agy_found && (
-          <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-3">
-            <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-            <div className="text-xs space-y-1">
-              <div className="font-semibold text-amber-600 dark:text-amber-400">
-                未在系统 PATH 中检测到 `agy` (Antigravity CLI)
+        {/* CLI Missing or Update Available Onboarding Banner */}
+        {cliEnv && !cliEnv.agy_found ? (
+          <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+              <div className="text-xs space-y-1">
+                <div className="font-semibold text-amber-700 dark:text-amber-300">
+                  未在系统 PATH 中检测到 `agy` (Antigravity CLI)
+                </div>
+                <p className="text-[var(--text-secondary)]">
+                  可一键调用官方脚本自动下载安装 `agy`，或手动指定已安装的二进制路径。
+                </p>
               </div>
-              <p className="text-zinc-500">
-                请确认已安装 Antigravity CLI，或点击左下角设置图标手动指定 `agy` 二进制文件绝对路径。
-              </p>
             </div>
+            <button
+              onClick={() => setAgySetupModalOpen(true)}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-zinc-950 shrink-0 cursor-pointer transition-colors"
+            >
+              一键下载安装 agy
+            </button>
           </div>
-        )}
+        ) : agyUpdateStatus?.update_available ? (
+          <div className="px-3.5 py-2.5 rounded-xl bg-blue-500/10 border border-blue-500/25 flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <Sparkles className="w-4 h-4 text-blue-500 shrink-0" />
+              <span className="text-[var(--text-primary)] truncate">
+                检测到 `agy` CLI 新版本{" "}
+                <strong>v{agyUpdateStatus.latest_version}</strong>（当前 v
+                {agyUpdateStatus.installed_version}）
+              </span>
+            </div>
+            <button
+              onClick={() => setAgySetupModalOpen(true)}
+              className="px-3 py-1 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white shrink-0 cursor-pointer"
+            >
+              查看并一键升级
+            </button>
+          </div>
+        ) : null}
 
         {/* Empty State / Quick Starters */}
         {messages.length === 0 && (
@@ -490,12 +521,12 @@ export const Timeline: React.FC = () => {
                       }
                       await sendPrompt(card.prompt, []);
                     }}
-                    className="p-3.5 rounded-xl text-left bg-[var(--bg-elevated)] hover:bg-zinc-200/70 dark:hover:bg-zinc-800/80 border border-[var(--border-subtle)] transition-all space-y-1.5 group"
+                    className="p-4 rounded-2xl text-left bg-white dark:bg-zinc-900/85 hover:bg-slate-50 dark:hover:bg-zinc-800/85 border border-slate-200/90 dark:border-zinc-800 hover:border-blue-400/60 shadow-2xs transition-all space-y-1.5 group cursor-pointer"
                   >
-                    <div className="text-xs font-semibold text-[var(--text-primary)] group-hover:text-blue-500 transition-colors">
+                    <div className="text-xs font-bold text-slate-900 dark:text-zinc-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
                       {card.title}
                     </div>
-                    <div className="text-[11px] text-zinc-500 leading-relaxed">
+                    <div className="text-[11.5px] text-slate-500 dark:text-zinc-400 leading-relaxed">
                       {card.desc}
                     </div>
                   </button>
@@ -506,35 +537,51 @@ export const Timeline: React.FC = () => {
         )}
 
         {/* Message & Turn Stream */}
-        {messages.map((msg) => {
+        {messages.map((msg, msgIdx) => {
           const text = msg.content_json?.text || "";
           const atts = msg.content_json?.attachments || [];
+          const prevMsg = msgIdx > 0 ? messages[msgIdx - 1] : null;
+          const isInterjectPrompt =
+            msg.role === "user" && prevMsg?.stop_reason === "interjected";
 
           if (msg.role === "user") {
             return (
               <div key={msg.id} className="flex justify-end">
-                <div className="max-w-[82%] rounded-2xl px-4 py-2.5 bg-zinc-200/80 dark:bg-zinc-800/90 text-[var(--text-primary)] space-y-2">
+                <div
+                  className={cn(
+                    "max-w-[82%] rounded-2xl px-4 py-3 text-[var(--text-primary)] space-y-2 border shadow-2xs",
+                    isInterjectPrompt
+                      ? "bg-amber-50 dark:bg-amber-500/15 border-amber-300/80 dark:border-amber-500/35"
+                      : "bg-[#eef2f6] dark:bg-zinc-800/90 border-slate-200/85 dark:border-zinc-700/60"
+                  )}
+                >
+                  {isInterjectPrompt && (
+                    <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                      <Zap className="w-3 h-3" />
+                      <span>实时插话补充指令</span>
+                    </div>
+                  )}
+                  <div className="text-[13.5px] whitespace-pre-wrap leading-relaxed">
+                    {text}
+                  </div>
                   {atts.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
                       {atts.map((a, idx) => (
                         <button
                           key={idx}
                           type="button"
                           onClick={() => a.path && openReferencedFile(a.path)}
                           className={cn(
-                            "inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-300/60 dark:bg-zinc-700/70 text-[11px] font-mono-code",
-                            a.path && "hover:bg-blue-500/20 hover:text-blue-500 cursor-pointer"
+                            "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-100/85 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-500/25 text-[11.5px] font-mono-code font-medium transition-colors",
+                            a.path && "hover:bg-blue-200/80 dark:hover:bg-blue-500/25 cursor-pointer"
                           )}
                         >
-                          <FileCode2 className="w-3 h-3 text-blue-500" />
+                          <FileCode2 className="w-3 h-3 text-blue-600 dark:text-blue-400 shrink-0" />
                           {a.label}
                         </button>
                       ))}
                     </div>
                   )}
-                  <div className="text-[13.5px] whitespace-pre-wrap leading-relaxed">
-                    {text}
-                  </div>
                 </div>
               </div>
             );
@@ -548,7 +595,7 @@ export const Timeline: React.FC = () => {
             <div key={msg.id} className="space-y-2">
               {/* Reasoning / Thoughts Accordion */}
               {msg.thoughts_text && (
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-zinc-100/40 dark:bg-zinc-900/40 overflow-hidden">
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-zinc-100/50 dark:bg-zinc-900/40 overflow-hidden">
                   <button
                     onClick={() =>
                       setOpenThoughts((p) => ({ ...p, [msg.id]: !p[msg.id] }))
@@ -566,8 +613,11 @@ export const Timeline: React.FC = () => {
                     )}
                   </button>
                   {isThoughtOpen && (
-                    <div className="px-3.5 pb-3 pt-1 text-xs text-zinc-500 whitespace-pre-wrap leading-relaxed border-t border-[var(--border-subtle)]">
-                      {msg.thoughts_text}
+                    <div className="px-3.5 pb-3 pt-2 border-t border-[var(--border-subtle)]">
+                      <MarkdownRenderer
+                        content={msg.thoughts_text}
+                        className="text-xs text-[var(--text-secondary)] leading-relaxed"
+                      />
                     </div>
                   )}
                 </div>
@@ -585,132 +635,24 @@ export const Timeline: React.FC = () => {
 
               {/* Markdown Assistant Output with Interactive File Reference Chips */}
               {text ? (
-                <div className="prose prose-sm dark:prose-invert max-w-none text-[13.5px] leading-relaxed prose-pre:bg-zinc-950 prose-pre:border prose-pre:border-zinc-800 prose-code:font-mono-code prose-code:before:content-none prose-code:after:content-none">
-                  <ReactMarkdown
-                    remarkPlugins={[remarkGfm]}
-                    urlTransform={safeMarkdownUrlTransform}
-                    components={{
-                      pre: ({ children, ...props }) => (
-                        <InsidePreContext.Provider value={true}>
-                          <pre {...props}>{children}</pre>
-                        </InsidePreContext.Provider>
-                      ),
-                      a: ({ href, children, ...props }) => {
-                        const rawHref = href || "";
-                        if (rawHref.startsWith("conversation://")) {
-                          return (
-                            <button
-                              type="button"
-                              onClick={() => setRightPaneTab("subagents")}
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md text-[12px] font-medium bg-purple-500/12 hover:bg-purple-500/22 text-purple-600 dark:text-purple-400 border border-purple-500/25 align-baseline cursor-pointer transition-colors"
-                            >
-                              <Bot className="w-3 h-3 shrink-0" />
-                              <span>{children}</span>
-                            </button>
-                          );
-                        }
-
-                        const parsedFile = rawHref
-                          ? parseFileReference(rawHref)
-                          : null;
-                        if (parsedFile) {
-                          const lineSuffix = parsedFile.startLine
-                            ? parsedFile.endLine &&
-                              parsedFile.endLine !== parsedFile.startLine
-                              ? `:L${parsedFile.startLine}-${parsedFile.endLine}`
-                              : `:L${parsedFile.startLine}`
-                            : "";
-                          return (
-                            <button
-                              type="button"
-                              title={`点击在右侧查看文件内容与变更记录：${parsedFile.path}${lineSuffix}`}
-                              onClick={(e) => {
-                                e.preventDefault();
-                                openReferencedFile(rawHref);
-                              }}
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md text-[12.5px] font-mono-code bg-blue-500/10 hover:bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/25 align-baseline cursor-pointer transition-colors"
-                            >
-                              <FileCode2 className="w-3 h-3 shrink-0" />
-                              <span>{children}</span>
-                              {lineSuffix && (
-                                <span className="text-[10.5px] opacity-75">
-                                  {lineSuffix}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        }
-
-                        return (
-                          <a
-                            {...props}
-                            href={rawHref}
-                            onClick={(e) => {
-                              if (/^https?:\/\//i.test(rawHref)) {
-                                e.preventDefault();
-                                openUrl(rawHref).catch(() => {
-                                  window.open(rawHref, "_blank", "noopener,noreferrer");
-                                });
-                              }
-                            }}
-                            className="text-blue-500 hover:underline"
-                          >
-                            {children}
-                          </a>
-                        );
-                      },
-                      code: ({ className, children, ...props }) => {
-                        return (
-                          <InsidePreContext.Consumer>
-                            {(insidePre) => {
-                              const rawText = String(children ?? "").replace(
-                                /\n$/,
-                                ""
-                              );
-                              if (
-                                !insidePre &&
-                                !className &&
-                                isLikelyInlineFileRef(rawText)
-                              ) {
-                                return (
-                                  <button
-                                    type="button"
-                                    title={`点击在右侧查看 ${rawText} 的内容与变更记录`}
-                                    onClick={() => openReferencedFile(rawText)}
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md text-[12px] font-mono-code bg-zinc-200/75 dark:bg-zinc-800/90 hover:bg-blue-500/15 text-[var(--text-primary)] hover:text-blue-600 dark:hover:text-blue-400 border border-zinc-300/70 dark:border-zinc-700/80 hover:border-blue-500/30 align-baseline cursor-pointer transition-colors"
-                                  >
-                                    <FileCode2 className="w-3 h-3 text-blue-500 shrink-0" />
-                                    <span>{rawText}</span>
-                                  </button>
-                                );
-                              }
-                              return (
-                                <code
-                                  className={cn(
-                                    !insidePre &&
-                                      "px-1.5 py-0.5 rounded bg-zinc-200/70 dark:bg-zinc-800/85 text-[12px]",
-                                    className
-                                  )}
-                                  {...props}
-                                >
-                                  {children}
-                                </code>
-                              );
-                            }}
-                          </InsidePreContext.Consumer>
-                        );
-                      },
-                    }}
-                  >
-                    {text}
-                  </ReactMarkdown>
-                </div>
+                <MarkdownRenderer
+                  content={text}
+                  className="text-[13.5px] leading-relaxed"
+                />
               ) : isStreamingThis ? (
                 <div className="flex items-center gap-2 text-xs text-zinc-400 py-1">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" />
                   <span>Antigravity 正在分析与执行...</span>
                 </div>
               ) : null}
+
+              {/* Interjected Checkpoint Notice */}
+              {msg.stop_reason === "interjected" && (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-amber-500/12 text-amber-700 dark:text-amber-300 border border-amber-500/25">
+                  <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <span>已在此处实时插话 — 上下文与会话状态已保留并转向执行下方补充指令</span>
+                </div>
+              )}
 
               {/* Turn Action & Usage Bar */}
               {msg.stop_reason && (

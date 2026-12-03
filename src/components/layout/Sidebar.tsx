@@ -18,13 +18,16 @@ import {
   Loader2,
   LogIn,
   Moon,
+  PanelLeftClose,
   Pin,
   Plus,
   Radio,
   RefreshCw,
   Search,
+  Server,
   Settings,
   Sun,
+  Terminal,
   TerminalSquare,
   Trash2,
 } from "lucide-react";
@@ -32,14 +35,18 @@ import { useAppStore } from "@/stores/useAppStore";
 import { api } from "@/lib/api";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import type { Thread } from "@/lib/types";
+import { handleWindowHeaderMouseDown } from "./WindowControls";
 
 export const Sidebar: React.FC = () => {
   const {
     theme,
     setTheme,
+    sidebarWidth,
+    setSidebarWidth,
     centerView,
     setCenterView,
     cliEnv,
+    agyUpdateStatus,
     catalog,
     quota,
     quotaLoading,
@@ -52,11 +59,13 @@ export const Sidebar: React.FC = () => {
     activeThreadId,
     showArchived,
     triageRuns,
+    sshHosts,
     selectThread,
     createNewThread,
     addProjectByPath,
     removeProject,
     toggleProjectExpanded,
+    toggleSidebar,
     updateThreadMeta,
     deleteThread,
     setShowArchived,
@@ -65,6 +74,9 @@ export const Sidebar: React.FC = () => {
     setProtocolInspectorOpen,
     setQuotaModalOpen,
     setAccountModalOpen,
+    setSshModalOpen,
+    setAgySetupModalOpen,
+    connectSshTerminal,
     refreshEnvironment,
     refreshQuota,
     showToast,
@@ -136,10 +148,10 @@ export const Sidebar: React.FC = () => {
         key={thread.id}
         onClick={() => selectThread(thread.id)}
         className={cn(
-          "group flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[13px] cursor-pointer transition-colors",
+          "group flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-[13px] cursor-pointer transition-all border",
           isActive
-            ? "bg-zinc-200/80 dark:bg-zinc-800/90 text-zinc-900 dark:text-zinc-100 font-medium"
-            : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/50 dark:hover:bg-zinc-800/50 hover:text-zinc-900 dark:hover:text-zinc-200"
+            ? "bg-blue-500/[0.11] dark:bg-blue-500/15 border-blue-500/20 text-blue-700 dark:text-blue-300 font-semibold shadow-2xs"
+            : "border-transparent text-slate-600 dark:text-zinc-400 hover:bg-slate-200/55 dark:hover:bg-zinc-800/55 hover:text-slate-900 dark:hover:text-zinc-200"
         )}
       >
         {renderStatusIndicator(thread)}
@@ -148,20 +160,38 @@ export const Sidebar: React.FC = () => {
         {thread.env_type === "worktree" && (
           <span
             title={`隔离 Worktree: ${thread.worktree_branch || thread.cwd}`}
-            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 shrink-0"
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-semibold rounded-full bg-emerald-100/90 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-300/60 dark:border-emerald-500/25 shrink-0"
           >
             <GitBranch className="w-2.5 h-2.5" />
             wt
           </span>
         )}
         {thread.env_type === "remote" && (
-          <span className="px-1.5 py-0.5 text-[10px] rounded bg-purple-500/10 text-purple-500 border border-purple-500/20 shrink-0">
+          <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded-full bg-purple-100 dark:bg-purple-500/15 text-purple-700 dark:text-purple-400 border border-purple-300/60 dark:border-purple-500/25 shrink-0">
             remote
           </span>
         )}
+        {thread.env_type === "ssh" && (
+          <span
+            title={`SSH 远程工作区: ${thread.cwd}`}
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-semibold rounded-full bg-cyan-100/90 dark:bg-cyan-500/15 text-cyan-800 dark:text-cyan-300 border border-cyan-300/60 dark:border-cyan-500/25 shrink-0"
+          >
+            <Server className="w-2.5 h-2.5" />
+            ssh
+          </span>
+        )}
 
-        <span className="text-[11px] text-zinc-400 dark:text-zinc-500 group-hover:hidden shrink-0">
-          {formatRelativeTime(thread.last_active_at)}
+        <span
+          className={cn(
+            "text-[11px] group-hover:hidden shrink-0",
+            thread.status === "running"
+              ? "text-blue-600 dark:text-blue-400 font-medium"
+              : "text-slate-400 dark:text-zinc-500"
+          )}
+        >
+          {thread.status === "running"
+            ? "运行中"
+            : formatRelativeTime(thread.last_active_at)}
         </span>
 
         <div
@@ -204,68 +234,114 @@ export const Sidebar: React.FC = () => {
     );
   };
 
+  const handleStartResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const onMove = (ev: MouseEvent) => {
+      setSidebarWidth(startWidth + (ev.clientX - startX));
+    };
+    const onUp = () => {
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
   return (
-    <aside className="w-[272px] shrink-0 h-full flex flex-col bg-[var(--bg-sidebar)] border-r border-[var(--border-subtle)] select-none">
-      {/* App Brand & Search Trigger */}
-      <div className="px-3 pt-3 pb-2 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-bold text-xs shadow-sm">
+    <aside
+      style={{ width: `${sidebarWidth}px` }}
+      className="relative shrink-0 h-full flex flex-col bg-[var(--bg-sidebar)] border-r border-[var(--border-subtle)] select-none"
+    >
+      {/* Right Drag-Resize Handle with Visible Center Grip */}
+      <div
+        onMouseDown={handleStartResize}
+        onDoubleClick={() => setSidebarWidth(272)}
+        title="拖拽调节左侧边栏宽度（双击恢复默认）"
+        className="group/resize absolute top-0 -right-1 w-2 h-full cursor-col-resize hover:bg-blue-500/25 active:bg-blue-500/45 transition-colors z-20 flex items-center justify-center"
+      >
+        <span className="w-1 h-11 rounded-full bg-blue-500/55 group-hover/resize:bg-blue-600 transition-colors" />
+      </div>
+
+      {/* App Brand, Search Trigger & Collapse Button (also acts as frameless window drag region) */}
+      <div
+        data-tauri-drag-region
+        onMouseDown={handleWindowHeaderMouseDown}
+        className="px-3.5 pt-3.5 pb-2.5 flex items-center justify-between gap-1.5"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-7 h-7 rounded-xl bg-blue-600 flex items-center justify-center text-white font-bold text-sm shadow-xs shrink-0">
             Z
           </div>
-          <span className="font-semibold text-sm tracking-tight text-[var(--text-primary)]">
+          <span className="font-bold text-[15px] tracking-tight text-[var(--text-primary)] truncate">
             ZeroG
           </span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-500/10 text-blue-500 font-medium">
+          <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-blue-100/90 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 font-semibold shrink-0">
             AGY
           </span>
         </div>
 
-        <button
-          onClick={() => setCommandPaletteOpen(true)}
-          title="全局搜索与命令面板 (Ctrl/Cmd+K)"
-          className="flex items-center gap-1.5 px-2 py-1 rounded-md text-xs text-zinc-500 bg-zinc-200/60 dark:bg-zinc-800/70 hover:text-zinc-800 dark:hover:text-zinc-200 transition-colors"
-        >
-          <Search className="w-3.5 h-3.5" />
-          <kbd className="text-[10px] font-mono-code opacity-75">⌘K</kbd>
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            onClick={() => setCommandPaletteOpen(true)}
+            title="全局搜索与命令面板 (Ctrl/Cmd+K)"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium text-slate-600 dark:text-zinc-300 bg-slate-200/75 dark:bg-zinc-800/80 hover:bg-slate-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
+          >
+            <Search className="w-3 h-3" />
+            <kbd className="text-[10px] font-mono-code">Ctrl+K</kbd>
+          </button>
+          <button
+            onClick={() => toggleSidebar(false)}
+            title="收起左侧边栏 (Ctrl/Cmd+B)"
+            className="p-1.5 rounded-lg text-slate-600 dark:text-zinc-400 bg-slate-200/70 dark:bg-zinc-800/70 hover:bg-slate-300/70 dark:hover:bg-zinc-700 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+          >
+            <PanelLeftClose className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* Primary Command Center Navigation */}
-      <div className="px-2.5 space-y-0.5 pb-2 border-b border-[var(--border-subtle)]">
+      <div className="px-2.5 space-y-1 pb-2.5 border-b border-[var(--border-subtle)]">
         <button
           onClick={() => createNewThread()}
-          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-zinc-800 dark:text-zinc-100 bg-zinc-200/60 dark:bg-zinc-800/60 hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors"
+          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-semibold text-slate-900 dark:text-zinc-100 bg-white dark:bg-zinc-900/90 hover:bg-slate-50 dark:hover:bg-zinc-800 border border-slate-200/90 dark:border-zinc-800 shadow-2xs transition-all cursor-pointer"
         >
           <span className="flex items-center gap-2">
-            <Plus className="w-4 h-4 text-blue-500" />
+            <Plus className="w-4 h-4 text-blue-600 dark:text-blue-400" />
             New thread
           </span>
-          <kbd className="text-[10px] text-zinc-400 font-mono-code">⌘N</kbd>
+          <kbd className="text-[10.5px] text-slate-400 font-mono-code font-normal">Ctrl+N</kbd>
         </button>
 
         <button
           onClick={() => setCenterView("files")}
           className={cn(
-            "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[13px] transition-colors",
+            "w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-[13px] transition-colors cursor-pointer",
             centerView === "files"
-              ? "bg-zinc-200/80 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
-              : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/40 dark:hover:bg-zinc-800/40"
+              ? "bg-slate-200/85 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 font-semibold"
+              : "text-slate-700 dark:text-zinc-400 hover:bg-slate-200/55 dark:hover:bg-zinc-800/45"
           )}
         >
           <span className="flex items-center gap-2">
-            <FolderTree className="w-4 h-4 text-sky-500" />
+            <FolderTree className="w-4 h-4 text-emerald-500" />
             仓库文件浏览
           </span>
-          <kbd className="text-[10px] text-zinc-400 font-mono-code">⌘E</kbd>
+          <kbd className="text-[10.5px] text-slate-400 font-mono-code">Ctrl+E</kbd>
         </button>
 
         <button
           onClick={() => setCenterView("automations")}
           className={cn(
-            "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[13px] transition-colors",
+            "w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-[13px] transition-colors cursor-pointer",
             centerView === "automations"
-              ? "bg-zinc-200/80 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
-              : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/40 dark:hover:bg-zinc-800/40"
+              ? "bg-slate-200/85 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 font-semibold"
+              : "text-slate-700 dark:text-zinc-400 hover:bg-slate-200/55 dark:hover:bg-zinc-800/45"
           )}
         >
           <span className="flex items-center gap-2">
@@ -273,7 +349,7 @@ export const Sidebar: React.FC = () => {
             Automations & Triage
           </span>
           {unreadTriageCount > 0 && (
-            <span className="px-1.5 py-0.2 rounded-full text-[11px] font-semibold bg-blue-500 text-white">
+            <span className="px-1.5 py-0.2 rounded-full text-[11px] font-semibold bg-blue-600 text-white">
               {unreadTriageCount}
             </span>
           )}
@@ -282,16 +358,31 @@ export const Sidebar: React.FC = () => {
         <button
           onClick={() => setCenterView("extensions")}
           className={cn(
-            "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[13px] transition-colors",
+            "w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-[13px] transition-colors cursor-pointer",
             centerView === "extensions"
-              ? "bg-zinc-200/80 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
-              : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/40 dark:hover:bg-zinc-800/40"
+              ? "bg-slate-200/85 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 font-semibold"
+              : "text-slate-700 dark:text-zinc-400 hover:bg-slate-200/55 dark:hover:bg-zinc-800/45"
           )}
         >
           <span className="flex items-center gap-2">
             <Blocks className="w-4 h-4 text-emerald-500" />
             Skills, Rules & MCP
           </span>
+        </button>
+
+        <button
+          onClick={() => setSshModalOpen(true)}
+          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-[13px] text-slate-700 dark:text-zinc-400 hover:bg-slate-200/55 dark:hover:bg-zinc-800/45 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2">
+            <Server className="w-4 h-4 text-cyan-500" />
+            SSH 远程连接
+          </span>
+          {sshHosts.length > 0 && (
+            <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold font-mono-code bg-cyan-100/90 dark:bg-cyan-500/15 text-cyan-700 dark:text-cyan-300">
+              {sshHosts.length}
+            </span>
+          )}
         </button>
       </div>
 
@@ -311,14 +402,24 @@ export const Sidebar: React.FC = () => {
             <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
               Projects
             </span>
-            <button
-              onClick={handlePickProjectFolder}
-              title="导入本地 Git 仓库项目"
-              className="flex items-center gap-1 text-[11px] text-blue-500 hover:text-blue-400 font-medium"
-            >
-              <FolderPlus className="w-3.5 h-3.5" />
-              添加项目
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setSshModalOpen(true)}
+                title="连接或管理已记忆的 SSH 远程服务器"
+                className="flex items-center gap-1 text-[11px] text-cyan-600 dark:text-cyan-400 hover:underline font-medium cursor-pointer"
+              >
+                <Server className="w-3 h-3" />
+                SSH
+              </button>
+              <button
+                onClick={handlePickProjectFolder}
+                title="导入本地 Git 仓库项目"
+                className="flex items-center gap-1 text-[11px] text-blue-500 hover:text-blue-400 font-medium cursor-pointer"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                添加项目
+              </button>
+            </div>
           </div>
 
           {projects.length === 0 ? (
@@ -339,6 +440,12 @@ export const Sidebar: React.FC = () => {
               {projects.map((proj) => {
                 const projThreads = threads.filter((t) => t.project_id === proj.id);
                 const isSelectedProj = activeProjectId === proj.id;
+                const isSshProj = proj.root_path.startsWith("ssh://");
+                const sshHostId = isSshProj
+                  ? (proj.settings_json?.sshHostId as string | undefined) ||
+                    proj.root_path.slice("ssh://".length).split("/")[0]
+                  : null;
+
                 return (
                   <div key={proj.id} className="space-y-0.5">
                     <div
@@ -355,7 +462,11 @@ export const Sidebar: React.FC = () => {
                       ) : (
                         <ChevronRight className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                       )}
-                      <FolderGit2 className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      {isSshProj ? (
+                        <Server className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
+                      ) : (
+                        <FolderGit2 className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      )}
                       <span className="truncate flex-1" title={proj.root_path}>
                         {proj.name}
                       </span>
@@ -365,23 +476,40 @@ export const Sidebar: React.FC = () => {
                         onClick={(e) => e.stopPropagation()}
                       >
                         <button
-                          title="在此项目新建本地线程"
+                          title={
+                            isSshProj
+                              ? "在此远程主机新建 SSH 会话线程"
+                              : "在此项目新建本地线程"
+                          }
                           onClick={() =>
-                            createNewThread({ projectId: proj.id, envType: "local" })
+                            createNewThread({
+                              projectId: proj.id,
+                              envType: isSshProj ? "ssh" : "local",
+                            })
                           }
                           className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-zinc-800"
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          title="在此项目新建隔离 Worktree 线程"
-                          onClick={() =>
-                            createNewThread({ projectId: proj.id, envType: "worktree" })
-                          }
-                          className="p-1 rounded hover:bg-emerald-500/15 text-emerald-500"
-                        >
-                          <GitBranch className="w-3.5 h-3.5" />
-                        </button>
+                        {isSshProj && sshHostId ? (
+                          <button
+                            title="打开交互式 SSH 远程终端"
+                            onClick={() => connectSshTerminal(sshHostId)}
+                            className="p-1 rounded hover:bg-cyan-500/15 text-cyan-600 dark:text-cyan-400"
+                          >
+                            <Terminal className="w-3.5 h-3.5" />
+                          </button>
+                        ) : (
+                          <button
+                            title="在此项目新建隔离 Worktree 线程"
+                            onClick={() =>
+                              createNewThread({ projectId: proj.id, envType: "worktree" })
+                            }
+                            className="p-1 rounded hover:bg-emerald-500/15 text-emerald-500"
+                          >
+                            <GitBranch className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <button
                           title="从列表移除项目"
                           onClick={() => removeProject(proj.id)}
@@ -435,16 +563,16 @@ export const Sidebar: React.FC = () => {
             <div
               onClick={() => setAccountModalOpen(true)}
               title="点击登录、退出或切换 Google 账号"
-              className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-zinc-200/55 dark:bg-zinc-900/90 hover:bg-zinc-200 dark:hover:bg-zinc-800/90 border border-[var(--border-subtle)] cursor-pointer transition-colors"
+              className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-white dark:bg-zinc-900/90 hover:bg-slate-50 dark:hover:bg-zinc-800/90 border border-slate-200/90 dark:border-zinc-800 shadow-2xs cursor-pointer transition-all"
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <div className="relative shrink-0">
                   <div
                     className={cn(
-                      "w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold text-white",
+                      "w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold text-white",
                       authed
-                        ? "bg-gradient-to-br from-blue-500 to-emerald-500"
-                        : "bg-zinc-400 dark:bg-zinc-700"
+                        ? "bg-emerald-500"
+                        : "bg-slate-400 dark:bg-zinc-700"
                     )}
                   >
                     {authLoading || authBusy ? (
@@ -452,40 +580,30 @@ export const Sidebar: React.FC = () => {
                     ) : activeAcc ? (
                       activeAcc.label.slice(0, 1).toUpperCase()
                     ) : (
-                      <CircleUserRound className="w-3.5 h-3.5" />
+                      <CircleUserRound className="w-4 h-4" />
                     )}
                   </div>
                   <span
                     className={cn(
-                      "absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-[var(--bg-sidebar)]",
+                      "absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-zinc-900",
                       authed
                         ? "bg-emerald-500"
                         : authStatus?.state === "unauthenticated"
                         ? "bg-amber-500"
-                        : "bg-zinc-400"
+                        : "bg-slate-400"
                     )}
                   />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[11px] font-semibold text-[var(--text-primary)] truncate">
+                  <div className="text-[12px] font-bold text-[var(--text-primary)] truncate">
                     {titleText}
                   </div>
-                  <div className="text-[10px] text-zinc-500 truncate">{subText}</div>
+                  <div className="text-[10.5px] text-slate-500 dark:text-zinc-500 truncate">{subText}</div>
                 </div>
               </div>
 
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-blue-500/10 text-blue-500 shrink-0">
-                {authed ? (
-                  <>
-                    <ArrowLeftRight className="w-2.5 h-2.5" />
-                    切换
-                  </>
-                ) : (
-                  <>
-                    <LogIn className="w-2.5 h-2.5" />
-                    登录
-                  </>
-                )}
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-blue-100/90 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 shrink-0">
+                {authed ? "切换" : "登录"}
               </span>
             </div>
           );
@@ -495,11 +613,11 @@ export const Sidebar: React.FC = () => {
         <div
           onClick={() => setQuotaModalOpen(true)}
           title="点击查看 Gemini & Claude/GPT 详细配额窗口与重置倒计时"
-          className="p-2 rounded-xl bg-zinc-200/55 dark:bg-zinc-900/90 hover:bg-zinc-200 dark:hover:bg-zinc-800/90 border border-[var(--border-subtle)] cursor-pointer transition-colors space-y-1.5"
+          className="p-2.5 rounded-xl bg-white dark:bg-zinc-900/90 hover:bg-slate-50 dark:hover:bg-zinc-800/90 border border-slate-200/90 dark:border-zinc-800 shadow-2xs cursor-pointer transition-all space-y-2"
         >
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
-              <Gauge className="w-3.5 h-3.5 text-blue-500" />
+          <div className="flex items-center justify-between text-[11.5px]">
+            <span className="inline-flex items-center gap-1.5 font-bold text-[var(--text-primary)]">
+              <Gauge className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
               额度剩余 (Quota)
             </span>
             <button
@@ -508,7 +626,7 @@ export const Sidebar: React.FC = () => {
                 refreshQuota();
               }}
               title="刷新实时额度"
-              className="p-0.5 rounded hover:bg-zinc-300/60 dark:hover:bg-zinc-700 text-zinc-400 hover:text-[var(--text-primary)]"
+              className="p-0.5 rounded hover:bg-slate-200/70 dark:hover:bg-zinc-700 text-slate-400 hover:text-[var(--text-primary)]"
             >
               <RefreshCw
                 className={cn("w-3 h-3", quotaLoading && "animate-spin text-blue-500")}
@@ -517,16 +635,16 @@ export const Sidebar: React.FC = () => {
           </div>
 
           {gemini5h || geminiWeekly ? (
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2.5">
               {gemini5h && (
-                <div className="space-y-0.5">
-                  <div className="flex items-center justify-between text-[10px] text-zinc-500">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10.5px] text-slate-500">
                     <span>5h 窗口</span>
-                    <span className="font-mono-code font-semibold text-[var(--text-primary)]">
+                    <span className="font-mono-code font-bold text-[var(--text-primary)]">
                       {gemini5h.remaining_percent}%
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-zinc-300 dark:bg-zinc-800 overflow-hidden">
+                  <div className="h-1.5 rounded-full bg-slate-200 dark:bg-zinc-800 overflow-hidden">
                     <div
                       style={{ width: `${gemini5h.remaining_percent}%` }}
                       className={cn(
@@ -543,20 +661,20 @@ export const Sidebar: React.FC = () => {
               )}
 
               {geminiWeekly && (
-                <div className="space-y-0.5">
-                  <div className="flex items-center justify-between text-[10px] text-zinc-500">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10.5px] text-slate-500">
                     <span>周度额度</span>
-                    <span className="font-mono-code font-semibold text-[var(--text-primary)]">
+                    <span className="font-mono-code font-bold text-[var(--text-primary)]">
                       {geminiWeekly.remaining_percent}%
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-zinc-300 dark:bg-zinc-800 overflow-hidden">
+                  <div className="h-1.5 rounded-full bg-slate-200 dark:bg-zinc-800 overflow-hidden">
                     <div
                       style={{ width: `${geminiWeekly.remaining_percent}%` }}
                       className={cn(
                         "h-full rounded-full",
                         geminiWeekly.remaining_percent >= 50
-                          ? "bg-blue-500"
+                          ? "bg-blue-600"
                           : geminiWeekly.remaining_percent >= 20
                           ? "bg-amber-500"
                           : "bg-red-500"
@@ -567,7 +685,7 @@ export const Sidebar: React.FC = () => {
               )}
             </div>
           ) : (
-            <div className="text-[10px] text-zinc-400">
+            <div className="text-[10.5px] text-slate-400">
               {quotaLoading ? "正在同步 CLI 实时配额..." : "点击查询实时额度与重置时间"}
             </div>
           )}
@@ -599,17 +717,32 @@ export const Sidebar: React.FC = () => {
         </div>
 
         <div className="flex items-center justify-between pt-1 border-t border-zinc-200/60 dark:border-zinc-800/60">
-          <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            onClick={() => setAgySetupModalOpen(true)}
+            title="点击检测更新、升级或下载安装 Antigravity CLI (agy)"
+            className="flex items-center gap-1.5 min-w-0 px-1.5 py-0.5 -ml-1.5 rounded-md hover:bg-zinc-200/70 dark:hover:bg-zinc-800 cursor-pointer transition-colors"
+          >
             <span
               className={cn(
                 "w-2 h-2 rounded-full shrink-0",
-                cliEnv?.agy_found ? "bg-emerald-500" : "bg-amber-500"
+                !cliEnv?.agy_found
+                  ? "bg-amber-500 animate-pulse"
+                  : agyUpdateStatus?.update_available
+                  ? "bg-blue-500 animate-pulse"
+                  : "bg-emerald-500"
               )}
             />
             <span className="truncate text-[11px] font-mono-code text-zinc-500">
-              {cliEnv?.agy_found ? `agy ${cliEnv.agy_version || ""}` : "agy 未检测到"}
+              {cliEnv?.agy_found
+                ? `agy ${cliEnv.agy_version || ""}`
+                : "点击安装 agy"}
             </span>
-          </div>
+            {agyUpdateStatus?.update_available && (
+              <span className="px-1 py-0.2 rounded text-[9.5px] font-semibold bg-blue-500/15 text-blue-600 dark:text-blue-400 shrink-0">
+                可更新
+              </span>
+            )}
+          </button>
 
           <div className="flex items-center gap-1 shrink-0">
             <button

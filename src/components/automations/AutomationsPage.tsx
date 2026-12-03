@@ -6,6 +6,7 @@ import {
   ExternalLink,
   GitBranch,
   Inbox,
+  PanelLeftOpen,
   Play,
   Plus,
   RefreshCw,
@@ -14,6 +15,11 @@ import {
 import { useAppStore } from "@/stores/useAppStore";
 import { api } from "@/lib/api";
 import { cn, formatRelativeTime } from "@/lib/utils";
+import {
+  WindowControls,
+  handleWindowHeaderMouseDown,
+} from "@/components/layout/WindowControls";
+import { MarkdownRenderer } from "@/components/common/MarkdownRenderer";
 
 const CRON_PRESETS = [
   { label: "工作日每天 09:00", expr: "0 9 * * 1-5" },
@@ -24,6 +30,8 @@ const CRON_PRESETS = [
 
 export const AutomationsPage: React.FC = () => {
   const {
+    sidebarOpen,
+    toggleSidebar,
     projects,
     automations,
     triageRuns,
@@ -122,8 +130,21 @@ export const AutomationsPage: React.FC = () => {
 
   return (
     <div className="flex-1 h-full flex flex-col bg-[var(--bg-canvas)] overflow-hidden">
-      <header className="h-12 px-5 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
+      <header
+        data-tauri-drag-region
+        onMouseDown={handleWindowHeaderMouseDown}
+        className="h-[52px] px-5 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0 select-none"
+      >
         <div className="flex items-center gap-3">
+          {!sidebarOpen && (
+            <button
+              onClick={() => toggleSidebar(true)}
+              title="展开左侧边栏 (Cmd/Ctrl+B)"
+              className="p-1.5 rounded-lg bg-blue-500/12 text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 shrink-0 cursor-pointer"
+            >
+              <PanelLeftOpen className="w-4 h-4" />
+            </button>
+          )}
           <CalendarClock className="w-4 h-4 text-amber-500" />
           <h1 className="text-sm font-semibold text-[var(--text-primary)]">
             Automations & Triage Inbox
@@ -171,6 +192,8 @@ export const AutomationsPage: React.FC = () => {
             <Plus className="w-3.5 h-3.5" />
             新建定时任务
           </button>
+
+          <WindowControls />
         </div>
       </header>
 
@@ -228,9 +251,12 @@ export const AutomationsPage: React.FC = () => {
                   </div>
 
                   {run.summary_md && (
-                    <p className="text-xs text-[var(--text-secondary)] line-clamp-3 whitespace-pre-wrap">
-                      {run.summary_md}
-                    </p>
+                    <div className="max-h-40 overflow-y-auto rounded-lg bg-[var(--bg-canvas)]/70 p-2.5 border border-[var(--border-subtle)]">
+                      <MarkdownRenderer
+                        content={run.summary_md}
+                        className="text-xs leading-relaxed"
+                      />
+                    </div>
                   )}
                   {run.error_message && (
                     <p className="text-xs text-red-500 font-mono-code">
